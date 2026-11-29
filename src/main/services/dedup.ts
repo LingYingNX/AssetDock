@@ -1,4 +1,6 @@
 import sharp from 'sharp'
+import type Database from 'better-sqlite3'
+import { isSharpLoadable, sharpTask } from './sharpInput'
 import type { DedupRule } from '../../shared/types'
 
 /**
@@ -50,18 +52,30 @@ export interface DedupKeyed {
   color?: string
 }
 
+/** 去重扫描候选:回收站、缺失文件和视频都不进候选集 */
+export function dedupScanRows(d: Database.Database, libraryId: number, scope: string): DedupInputRow[] {
+  return d
+    .prepare(
+      `SELECT id, rel_path AS relPath, name, width, height, size_bytes AS sizeBytes, format, fingerprint, phash
+       FROM assets WHERE library_id = ? AND type = 'image' AND missing = 0 AND deleted_at IS NULL
+       ${scope ? 'AND instr(rel_path, ?) = 1' : ''}`
+    )
+    .all(...(scope ? [libraryId, `${scope}/`] : [libraryId])) as DedupInputRow[]
+}
+
 /**
  * 计算 dHash。返回 16 位 hex(64 位);解码失败返回 null。
  * rotate() 先套用 EXIF 方向,缩略图与比对共用同一套几何。
  */
 export async function dHashHex(absPath: string): Promise<string | null> {
   try {
-    const { data } = await sharp(absPath, { failOn: 'none' })
+    if (!(await isSharpLoadable(absPath))) return null
+    const { data } = await sharpTask(() => sharp(absPath, { failOn: 'none' })
       .rotate()
       .resize(9, 8, { fit: 'fill' })
       .greyscale()
       .raw()
-      .toBuffer({ resolveWithObject: true })
+      .toBuffer({ resolveWithObject: true }))
     let bits = ''
     for (let row = 0; row < 8; row++) {
       for (let col = 0; col < 8; col++) {
@@ -112,6 +126,19 @@ function popcount(x: number): number {
   return count
 }
 
+function popcount32(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555)
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333)
+  x = (x + (x >>> 4)) & 0x0f0f0f0f
+  return (x * 0x01010101) >>> 24
+}
+
+function distanceWithin(aHi: number, aLo: number, bHi: number, bLo: number, max: number): boolean {
+  const hi = popcount32(aHi ^ bHi)
+  if (hi > max) return false
+  return hi + popcount32(aLo ^ bLo) <= max
+}
+
 function aspectRatio(row: Pick<DedupKeyed, 'width' | 'height'>): number | null {
   if (!row.width || !row.height) return null
   return row.width / row.height
@@ -124,6 +151,19 @@ function aspectRatio(row: Pick<DedupKeyed, 'width' | 'height'>): number | null {
 export function groupSimilar(items: DedupKeyed[], rule: DedupRule): DedupKeyed[][] {
   const maxDistance = DEDUP_MAX_DISTANCE[rule]
   const parent = items.map((_, i) => i)
+  /* 每项只算一次置位/比例/GIF/体积,否则内层 n² 循环会反复算同一批值 */
+  const prepared = items.map((item) => {
+    const valid = /^[0-9a-f]{16}$/i.test(item.hash)
+    return {
+      item,
+      bits: valid ? setBits(item.hash) : 0,
+      ratio: aspectRatio(item),
+      gif: isAnimatedGif(item),
+      size: item.sizeBytes,
+      hi: parseInt(item.hash.slice(0, 8), 16) >>> 0,
+      lo: parseInt(item.hash.slice(8), 16) >>> 0
+    }
+  })
   const find = (i: number): number => {
     while (parent[i] !== i) {
       parent[i] = parent[parent[i]]
@@ -134,18 +174,17 @@ export function groupSimilar(items: DedupKeyed[], rule: DedupRule): DedupKeyed[]
   const union = (i: number, j: number): void => {
     parent[find(i)] = find(j)
   }
-  for (let i = 0; i < items.length; i++) {
-    const a = items[i]
-    if (setBits(a.hash) < MIN_SET_BITS) continue
-    const ar = aspectRatio(a)
-    for (let j = i + 1; j < items.length; j++) {
-      const b = items[j]
-      if (setBits(b.hash) < MIN_SET_BITS) continue
-      if (hammingDistance(a.hash, b.hash) > maxDistance) continue
-      if (isAnimatedGif(a) !== isAnimatedGif(b) || sizeRatioExceeded(a, b)) continue
-      if (rule === 'strict' && a.color !== b.color) continue
-      const br = aspectRatio(b)
-      if (ar != null && br != null && Math.abs(ar - br) / Math.max(ar, br) > ASPECT_TOLERANCE) continue
+  for (let i = 0; i < prepared.length; i++) {
+    const a = prepared[i]
+    if (a.bits < MIN_SET_BITS) continue
+    for (let j = i + 1; j < prepared.length; j++) {
+      const b = prepared[j]
+      if (b.bits < MIN_SET_BITS) continue
+      if (!distanceWithin(a.hi, a.lo, b.hi, b.lo, maxDistance)) continue
+      if (a.gif !== b.gif || a.size <= 0 || b.size <= 0) continue
+      if (Math.max(a.size, b.size) / Math.min(a.size, b.size) > MAX_SIZE_RATIO) continue
+      if (rule === 'strict' && a.item.color !== b.item.color) continue
+      if (a.ratio != null && b.ratio != null && Math.abs(a.ratio - b.ratio) / Math.max(a.ratio, b.ratio) > ASPECT_TOLERANCE) continue
       union(i, j)
     }
   }
@@ -183,10 +222,6 @@ function isAnimatedGif(row: DedupKeyed): boolean {
   return (row.format ?? '').toUpperCase() === 'GIF'
 }
 
-function sizeRatioExceeded(a: DedupKeyed, b: DedupKeyed): boolean {
-  const small = Math.min(a.sizeBytes, b.sizeBytes)
-  return small <= 0 || Math.max(a.sizeBytes, b.sizeBytes) / small > MAX_SIZE_RATIO
-}
 /**
  * 4x4 色块签名:每格 5 位——亮于整体均值、红>绿、绿>蓝。
  * 同内容的压缩/缩放副本色结构稳定;色块不同的两张图在严格档直接否决。
@@ -210,24 +245,40 @@ export function colorSignature(rgb: Buffer): string {
 /** dHash 与色块签名一次解码取齐,供首次扫描写入缓存 */
 export async function dHashColor(absPath: string): Promise<{ hash: string; color: string } | null> {
   try {
-    const { data } = await sharp(absPath, { failOn: 'none' })
+    if (!(await isSharpLoadable(absPath))) return null
+    const { data } = await sharpTask(() => sharp(absPath, { failOn: 'none' })
       .rotate()
       .resize(9, 8, { fit: 'fill' })
       .greyscale()
       .raw()
-      .toBuffer({ resolveWithObject: true })
+      .toBuffer({ resolveWithObject: true }))
     let bits = ''
     for (let row = 0; row < 8; row++) {
       for (let col = 0; col < 8; col++) {
         bits += data[row * 9 + col] > data[row * 9 + col + 1] ? '1' : '0'
       }
     }
-    const { data: rgb } = await sharp(absPath, { failOn: 'none' })
+    const { data: rgb } = await sharpTask(() => sharp(absPath, { failOn: 'none' })
       .rotate()
       .resize(4, 4, { fit: 'fill' })
       .raw()
-      .toBuffer({ resolveWithObject: true })
+      .toBuffer({ resolveWithObject: true }))
     return { hash: BigInt(`0b${bits}`).toString(16).padStart(16, '0'), color: colorSignature(rgb) }
+  } catch {
+    return null
+  }
+}
+
+/** 只补 4x4 色块签名;已存 dHash 且指纹未变时走这里,不必重新解码整张图算哈希 */
+export async function colorOf(absPath: string): Promise<string | null> {
+  try {
+    if (!(await isSharpLoadable(absPath))) return null
+    const { data } = await sharpTask(() => sharp(absPath, { failOn: 'none' })
+      .rotate()
+      .resize(4, 4, { fit: 'fill' })
+      .raw()
+      .toBuffer({ resolveWithObject: true }))
+    return colorSignature(data)
   } catch {
     return null
   }

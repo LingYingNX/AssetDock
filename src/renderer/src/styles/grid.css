@@ -63,6 +63,7 @@
 .thumb{position:relative;width:100%;aspect-ratio:var(--ar,4/3);background:var(--bg3);overflow:hidden}
 .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity var(--dur-slow) var(--ease-out)}
 .thumb img.loaded{opacity:1}
+.thumb img.instant{transition:none}
 /* 超宽/超高素材超出 [1/2, 21/9] 容器比例时,cover 会裁掉长边内容。
    contain 会留出底色,但画面完整可辨 —— 对长条图/长截图,留白比裁切更接近真相。
    判定写在 Card.tsx(uw/uh 类),因为只有那里同时拿得到 width/height 与视图模式。 */
@@ -131,16 +132,22 @@ figcaption{position:relative;height:24px;padding:0 8px;display:flex;flex-directi
 .card.has-meta figcaption{height:38px}
 /* 浅色主题下卡片底色是白的,底部再压一条黑条会切出一道黑带;
    改成白底 + 深色字,与 Photos 的说明条同一逻辑 */
-:root:not([data-theme="dark"]) figcaption{background:rgba(255,255,255,.94);border-top:1px solid rgba(0,0,0,.06)}
-:root:not([data-theme="dark"]) .name{color:var(--t1);text-shadow:none}
-:root:not([data-theme="dark"]) .meta-row{color:var(--t3);text-shadow:none}
+:root:not([data-theme="dark"]):not([data-theme="acrylic"]) figcaption{background:rgba(255,255,255,.94);border-top:1px solid rgba(0,0,0,.06)}
+:root[data-theme="frosted"] figcaption{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(250,251,253,.76));backdrop-filter:blur(18px) saturate(1.5);border-top:1px solid rgba(255,255,255,.85)}
+:root[data-theme="acrylic"] figcaption{background:rgba(14,19,29,.66);backdrop-filter:blur(16px) saturate(1.4);border-top:1px solid rgba(255,255,255,.10)}
+:root[data-theme="frosted"] .card{border-color:rgba(60,60,67,.08);box-shadow:0 1px 2px rgba(0,0,0,.05),0 6px 18px -10px rgba(0,0,0,.14),inset 0 1px 0 rgba(255,255,255,.95)}
+:root[data-theme="frosted"] .card:hover{border-color:rgba(0,122,255,.45);box-shadow:0 10px 26px -10px rgba(0,0,0,.18),inset 0 1px 0 #fff}
+:root[data-theme="acrylic"] .card{border-color:rgba(255,255,255,.15);box-shadow:0 8px 24px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.20)}
+:root[data-theme="acrylic"] .card:hover{border-color:rgba(56,189,248,.52);box-shadow:0 10px 28px rgba(0,0,0,.50),inset 0 1px 0 rgba(255,255,255,.28)}
+:root:not([data-theme="dark"]):not([data-theme="acrylic"]) .name{color:var(--t1);text-shadow:none}
+:root:not([data-theme="dark"]):not([data-theme="acrylic"]) .meta-row{color:var(--t3);text-shadow:none}
 .lc{display:none}
 .name-row{display:flex;align-items:baseline;gap:4px;min-width:0}
 .name{flex:1;min-width:0;font-size:clamp(11px, calc(var(--colw, 232px) * .054), 12.5px);line-height:1.18;font-weight:500;letter-spacing:.01em;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.35)}
 /* 卡片内联重命名:名字位置直接换成输入框,不再借检查器的输入框 */
 .name-row input{flex:1;width:100%;min-width:0;height:1.5em;padding:0 4px;border:0;border-radius:4px;background:var(--field-bg);box-shadow:0 0 0 1px var(--acc-line),var(--field-shadow);outline:0;font:inherit;font-weight:500;color:var(--t1);text-shadow:none}
 .meta-row{display:flex;align-items:center;gap:6px;margin-top:1px;font-size:var(--fs-cap);line-height:12px;color:rgba(255,255,255,.72);text-shadow:0 1px 2px rgba(0,0,0,.3);
-  /* 列宽下限 170px 时分辨率放不下,锁死单行、溢出裁掉。 */
+  /* 列宽下限 133px 时分辨率放不下,锁死单行、溢出裁掉。 */
   white-space:nowrap;overflow:hidden}
 .meta-row>span{flex:none}
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { fmtCount, formatBytes } from '../data/query'
 import { useUI } from '../store/ui'
 import { Icon } from './Icons'
-import { applyTheme, parseTheme, writeMirroredTheme, type ThemeMode } from '../data/theme'
+import { applyTheme, parseTheme, THEME_OPTIONS, writeMirroredTheme, type ThemeMode } from '../data/theme'
 import type { UpdateCheckResult, UpdateDownloadProgress } from '../../../shared/appUpdate'
 
 type CloseAction = 'minimize' | 'quit'
@@ -398,9 +398,58 @@ export function PreferencesDialog(): React.JSX.Element | null {
     <>
       <section className="pref-section">
         <h2>主题</h2>
-        <div className="pref-row">
-          <Choice name="theme" label="白天模式" checked={draft.theme === 'light'} onChange={() => setDraft({ ...draft, theme: 'light' })} />
-          <Choice name="theme" label="夜间模式" checked={draft.theme === 'dark'} onChange={() => setDraft({ ...draft, theme: 'dark' })} />
+        <div className="pref-theme-grid" role="radiogroup" aria-label="主题">
+          {THEME_OPTIONS.map((opt, index) => {
+            const active = draft.theme === opt.id
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`pref-theme-card${active ? ' on' : ''}`}
+                onClick={() => setDraft({ ...draft, theme: opt.id })}
+                onKeyDown={(e) => {
+                  const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+                  if (!step) return
+                  e.preventDefault()
+                  const nextIndex = (index + step + THEME_OPTIONS.length) % THEME_OPTIONS.length
+                  const next = THEME_OPTIONS[nextIndex]
+                  setDraft({ ...draft, theme: next.id })
+                  const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                  radios?.[nextIndex]?.focus()
+                }}
+              >
+                <span className="pref-theme-thumb" data-preview-theme={opt.id} aria-hidden="true">
+                  <span className="ptp-bar">
+                    <span className="ptp-dot" />
+                    <span className="ptp-tab" />
+                  </span>
+                  <span className="ptp-body">
+                    <span className="ptp-side">
+                      <span className="ptp-nav on" />
+                      <span className="ptp-nav" />
+                      <span className="ptp-nav" />
+                    </span>
+                    <span className="ptp-main">
+                      <span className="ptp-cards">
+                        <span className="ptp-card" />
+                        <span className="ptp-card" />
+                        <span className="ptp-card" />
+                        <span className="ptp-card" />
+                      </span>
+                    </span>
+                  </span>
+                  {active ? (
+                    <span className="pref-theme-check">
+                      <Icon name="check" />
+                    </span>
+                  ) : null}
+                </span>
+                <span className="pref-theme-name">{opt.label}</span>
+              </button>
+            )
+          })}
         </div>
       </section>
       <section className="pref-section">

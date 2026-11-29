@@ -6,7 +6,7 @@
 .pref-backdrop{position:fixed;left:0;right:0;top:var(--h-title);bottom:0;z-index:100;display:grid;place-items:center;background:rgba(222,239,255,.38);backdrop-filter:blur(12px) saturate(1.2);-webkit-app-region:no-drag;opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
 .pref-backdrop.show{opacity:1}
 /* 尺寸固定,切换分类不再跳变;内容超出时在内容区内滚动 */
-.pref-dialog{width:min(632px,calc(100vw - 48px));height:min(514px,calc(100vh - 96px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line2);border-radius:var(--r-l);box-shadow:0 12px 32px rgba(0,0,0,.28),inset 0 1px 0 var(--card-edge);opacity:0;transform:translateY(6px) scale(.985);transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
+.pref-dialog{position:relative;width:min(632px,calc(100vw - 48px));height:min(514px,calc(100vh - 96px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line2);border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.28),inset 0 1px 0 var(--card-edge);opacity:0;transform:translateY(6px) scale(.985);transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
 .pref-dialog.show{opacity:1;transform:none}
 .glass-preferences{background:linear-gradient(135deg,var(--sheen-1) 0,var(--sheen-2) 10px),var(--menu-solid)}
 .pref-header{height:48px;padding:0 0 0 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);flex:none}
@@ -44,6 +44,63 @@
 .pref-choice:hover input{border-color:var(--acc)}
 .pref-choice.disabled{opacity:.46;cursor:not-allowed}
 .pref-choice.disabled input{cursor:not-allowed}
+/* 主题缩略图选择器:一排四个,迷你窗口还原各主题材质与明暗层次 */
+.pref-theme-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;width:100%}
+.pref-theme-card{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0;background:none;border:0;text-align:center;color:var(--t2);cursor:pointer;transition:color var(--dur-hover) var(--ease-out),transform var(--dur-press) var(--ease-out),opacity var(--dur-press) var(--ease-out)}
+.pref-theme-card:hover{color:var(--t1)}
+.pref-theme-thumb{position:relative;width:100%;aspect-ratio:16/10;display:flex;flex-direction:column;overflow:hidden;border-radius:var(--r-md);border:1.5px solid var(--line2);transition:border-color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out),transform var(--dur-hover) var(--ease-out)}
+.pref-theme-card:hover .pref-theme-thumb{border-color:var(--ctl-line-hover);transform:translateY(-1px)}
+.pref-theme-card.on{color:var(--t1);font-weight:600}
+.pref-theme-card.on .pref-theme-thumb{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 4px 12px var(--acc-soft)}
+.pref-theme-name{font-size:var(--fs-body);line-height:1.2;white-space:nowrap}
+.pref-theme-check{position:absolute;right:4px;bottom:4px;width:15px;height:15px;border-radius:50%;display:grid;place-items:center;background:var(--acc);color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.32)}
+.pref-theme-check .ic{width:10px;height:10px;stroke-width:2.6}
+.ptp-bar{height:11px;padding:0 5px;display:flex;align-items:center;gap:4px;flex:none;border-bottom:1px solid transparent}
+.ptp-dot{width:4px;height:4px;border-radius:50%}
+.ptp-tab{width:16px;height:4px;border-radius:2px}
+.ptp-body{flex:1;min-height:0;display:flex}
+.ptp-side{width:28%;padding:5px 4px;display:flex;flex-direction:column;gap:3px;border-right:1px solid transparent}
+.ptp-nav{height:4px;border-radius:2px;width:78%}
+.ptp-nav.on{width:100%}
+.ptp-main{flex:1;padding:5px;display:flex;flex-direction:column}
+.ptp-cards{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.ptp-card{border-radius:3px;border:1px solid transparent}
+/* 白天模式缩略图 */
+.pref-theme-thumb[data-preview-theme="light"]{background:linear-gradient(180deg,#F5F6F9,#E9ECF1)}
+.pref-theme-thumb[data-preview-theme="light"] .ptp-bar{background:#F3F5F8;border-bottom-color:rgba(60,80,110,.14)}
+.pref-theme-thumb[data-preview-theme="light"] .ptp-dot{background:#94A3B8}
+.pref-theme-thumb[data-preview-theme="light"] .ptp-tab{background:rgba(15,23,42,.12)}
+.pref-theme-thumb[data-preview-theme="light"] .ptp-side{background:rgba(219,236,255,.45);border-right-color:rgba(60,80,110,.14)}
+.pref-theme-thumb[data-preview-theme="light"] .ptp-nav{background:rgba(61,74,92,.22)}
+.pref-theme-thumb[data-preview-theme="light"] .ptp-nav.on{background:#0A84FF}
+.pref-theme-thumb[data-preview-theme="light"] .ptp-card{background:#FFFFFF;border-color:rgba(0,0,0,.07);box-shadow:0 1px 2px rgba(16,42,84,.06)}
+/* 夜间模式缩略图 */
+.pref-theme-thumb[data-preview-theme="dark"]{background:linear-gradient(180deg,#1B1C1F,#141518)}
+.pref-theme-thumb[data-preview-theme="dark"] .ptp-bar{background:#1E1F22;border-bottom-color:rgba(255,255,255,.10)}
+.pref-theme-thumb[data-preview-theme="dark"] .ptp-dot{background:#64748B}
+.pref-theme-thumb[data-preview-theme="dark"] .ptp-tab{background:rgba(255,255,255,.16)}
+.pref-theme-thumb[data-preview-theme="dark"] .ptp-side{background:#1B2430;border-right-color:rgba(255,255,255,.10)}
+.pref-theme-thumb[data-preview-theme="dark"] .ptp-nav{background:rgba(255,255,255,.18)}
+.pref-theme-thumb[data-preview-theme="dark"] .ptp-nav.on{background:#3B9BFF}
+.pref-theme-thumb[data-preview-theme="dark"] .ptp-card{background:#222429;border-color:rgba(255,255,255,.08)}
+/* 毛玻璃缩略图:彩色光斑底 + 高亮半透白磨砂层 */
+.pref-theme-thumb[data-preview-theme="frosted"]{background:radial-gradient(circle at 18% 14%,rgba(255,255,255,.98),rgba(255,255,255,0) 58%),linear-gradient(160deg,#F4F6FA,#E3E7EE)}
+.pref-theme-thumb[data-preview-theme="frosted"] .ptp-bar{background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(250,251,253,.82));border-bottom-color:rgba(60,60,67,.10);box-shadow:inset 0 1px 0 #fff}
+.pref-theme-thumb[data-preview-theme="frosted"] .ptp-dot{background:#007AFF}
+.pref-theme-thumb[data-preview-theme="frosted"] .ptp-tab{background:rgba(255,255,255,.90)}
+.pref-theme-thumb[data-preview-theme="frosted"] .ptp-side{background:rgba(255,255,255,.72);border-right-color:rgba(255,255,255,.9);box-shadow:inset -1px 0 0 rgba(60,60,67,.08)}
+.pref-theme-thumb[data-preview-theme="frosted"] .ptp-nav{background:rgba(60,60,67,.18)}
+.pref-theme-thumb[data-preview-theme="frosted"] .ptp-nav.on{background:#007AFF;box-shadow:0 1px 4px rgba(0,122,255,.32)}
+.pref-theme-thumb[data-preview-theme="frosted"] .ptp-card{background:linear-gradient(180deg,#fff,rgba(250,251,253,.86));border-color:rgba(255,255,255,.92);box-shadow:0 2px 6px rgba(0,0,0,.06),inset 0 1px 0 #fff}
+/* 亚克力缩略图:深空光晕 + 烟熏暗半透与亮边 */
+.pref-theme-thumb[data-preview-theme="acrylic"]{background:radial-gradient(circle at 18% 24%,rgba(14,165,233,.65),transparent 54%),radial-gradient(circle at 82% 24%,rgba(139,92,246,.62),transparent 54%),radial-gradient(circle at 74% 84%,rgba(20,184,166,.46),transparent 56%),linear-gradient(155deg,#090E18,#050810)}
+.pref-theme-thumb[data-preview-theme="acrylic"] .ptp-bar{background:rgba(22,30,46,.68);border-bottom-color:rgba(255,255,255,.20);box-shadow:inset 0 1px 0 rgba(255,255,255,.24)}
+.pref-theme-thumb[data-preview-theme="acrylic"] .ptp-dot{background:#38BDF8}
+.pref-theme-thumb[data-preview-theme="acrylic"] .ptp-tab{background:rgba(255,255,255,.28)}
+.pref-theme-thumb[data-preview-theme="acrylic"] .ptp-side{background:rgba(18,25,38,.60);border-right-color:rgba(255,255,255,.18);box-shadow:inset 1px 0 0 rgba(255,255,255,.14)}
+.pref-theme-thumb[data-preview-theme="acrylic"] .ptp-nav{background:rgba(255,255,255,.24)}
+.pref-theme-thumb[data-preview-theme="acrylic"] .ptp-nav.on{background:#38BDF8;box-shadow:0 0 8px rgba(56,189,248,.45)}
+.pref-theme-thumb[data-preview-theme="acrylic"] .ptp-card{background:linear-gradient(135deg,rgba(32,42,62,.68),rgba(16,22,34,.58));border-color:rgba(255,255,255,.20);box-shadow:0 2px 8px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.24)}
 .pref-library{display:flex;align-items:flex-start;gap:20px;min-width:0}
 .pref-library-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:16px}
 .pref-library-list>.pref-library{padding-top:16px;border-top:1px solid var(--line)}
@@ -111,6 +168,14 @@
 .pref-key-combo kbd{min-width:22px;text-align:center;padding:3px 6px}
 :root[data-theme="dark"] .pref-backdrop{background:rgba(6,10,16,.55)}
 :root[data-theme="dark"] .pref-create-backdrop{background:rgba(6,10,16,.5)}
+:root[data-theme="frosted"] .pref-backdrop{background:rgba(235,238,243,.35);backdrop-filter:blur(10px) saturate(1.2)}
+:root[data-theme="frosted"] .pref-create-backdrop{background:rgba(235,238,243,.45);backdrop-filter:blur(10px)}
+:root[data-theme="frosted"] .pref-nav{background:rgba(246,248,252,.62);border-right-color:rgba(255,255,255,.80)}
+:root[data-theme="frosted"] .pref-content{background:rgba(255,255,255,.38)}
+:root[data-theme="acrylic"] .pref-backdrop{background:rgba(4,7,14,.28);backdrop-filter:blur(4px) saturate(1.2)}
+:root[data-theme="acrylic"] .pref-create-backdrop{background:rgba(4,7,14,.34);backdrop-filter:blur(6px)}
+:root[data-theme="acrylic"] .pref-nav{background:rgba(10,14,22,.22);border-right-color:rgba(255,255,255,.14)}
+:root[data-theme="acrylic"] .pref-content{background:rgba(14,19,30,.12)}
 
 /* ======================== 关于 ======================== */
 /* 身份卡与更新卡用主色描边 + 表面底色分层:去掉重投影大色块,改用细描边和低透明底 */

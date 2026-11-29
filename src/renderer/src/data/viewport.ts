@@ -2,8 +2,8 @@
  * 「这张卡进过视口了吗」—— 缩略图与三维上下文都按视口活跃度分层。
  *
  * 卡片数量可以到几千张，所以这里只保留一个共享的 IntersectionObserver：
- * 每张卡注册时记一个回调，元素第一次进入视口（外扩 200px，稍微提前一点，
- * 滚动过来时不会先看到占位底）就触发一次并注销。
+ * 每张卡注册时记一个回调，元素第一次进入视口（外扩一整屏，滚动过来前先解码，
+ * 避免滑到眼前才看到图片淡入）就触发一次并注销。
  *
  * 只在首次进入时触发，往后不再收回：来回滚动不该反复销毁/重建三维上下文，
  * 也不该让已经解码好的缩略图重新变回占位。
@@ -13,10 +13,14 @@
  */
 const callbacks = new Map<Element, () => void>()
 let observer: IntersectionObserver | null = null
+let observerRoot: Element | null = null
 
-function ensureObserver(): IntersectionObserver | null {
+function ensureObserver(root: Element | null): IntersectionObserver | null {
   if (typeof IntersectionObserver === 'undefined') return null
-  if (observer) return observer
+  if (observer && observerRoot === root) return observer
+  observer?.disconnect()
+  callbacks.clear()
+  observerRoot = root
   const created = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -28,15 +32,15 @@ function ensureObserver(): IntersectionObserver | null {
         cb()
       }
     },
-    { rootMargin: '200px 0px' }
+    { root, rootMargin: '100% 0px' }
   )
   observer = created
   return created
 }
 
 /** 元素首次出现在视口（或视口外 200px 内）时回调一次；返回清理函数。 */
-export function onceInView(el: Element, cb: () => void): () => void {
-  const io = ensureObserver()
+export function onceInView(el: Element, cb: () => void, root: Element | null = null): () => void {
+  const io = ensureObserver(root)
   if (!io) {
     cb()
     return () => {}

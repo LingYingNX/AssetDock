@@ -254,6 +254,7 @@ export interface DedupGroup {
 /** dedup:scan 响应 */
 export interface DedupScanResponse {
   scanned: number
+  cached: number
   groups: DedupGroup[]
 }
 
@@ -262,6 +263,19 @@ export type DedupScanResult = DedupScanResponse | { error: string }
 export interface DedupProgressPayload {
   done: number
   total: number
+  cached: number
+}
+
+export interface TrashProgressPayload {
+  done: number
+  total: number
+}
+
+export interface PurgeProgressPayload {
+  libraryId: number
+  done: number
+  total: number
+  label: string
 }
 
 /** app:downloadUpdate 的流式下载进度(主进程按字节推送) */
@@ -276,5 +290,7 @@ export interface EventChannelMap {
   'transcode:progress': TranscodeProgressPayload
   'transfer:progress': TransferProgressPayload
   'dedup:progress': DedupProgressPayload
+  'assets:purge-progress': PurgeProgressPayload
+  'assets:trash-progress': TrashProgressPayload
   'update:progress': UpdateProgressPayload
 }

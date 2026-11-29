@@ -1,8 +1,21 @@
-import { access, mkdir, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
 const writeLocks = new Map<string, Promise<void>>()
+
+export async function appendRollingLog(path: string, line: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const size = await stat(path).then((entry) => entry.size, (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return 0
+  })
+  if (size >= 2 * 1024 * 1024) {
+    await rm(`${path}.1`, { force: true })
+    await rename(path, `${path}.1`)
+  }
+  await appendFile(path, line, 'utf8')
+}
 
 export function isWithinRoot(root: string, target: string): boolean {
   const rel = relative(root, target)

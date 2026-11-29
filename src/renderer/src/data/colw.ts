@@ -1,9 +1,9 @@
-/* 缩略图列宽。下限保持设计稿的 170px:再窄缩略图与文件名都会小到无法辨认。
+/* 缩略图列宽。下限 133px:原 170–320 的量程扩大 25%,让最密一档还能更密。
    滑块走对数刻度,窄端步进更细。 */
-export const COLW_MIN = 170
+export const COLW_MIN = 133
 export const COLW_MAX = 320
 export const COLW_DEFAULT = 232
-/** 滑块刻度总数:400 段时键盘每步约 0.4px 列宽,且 170~320 每个整数都能来回换算 */
+/** 滑块刻度总数:400 段时键盘每步不到 1px 列宽,且 133~320 每个整数都能来回换算 */
 export const COLW_STEPS = 400
 
 export function clampColw(value: number): number {

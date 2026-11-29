@@ -5,20 +5,17 @@
 /* 窄面板(DPI 缩放后 CSS 面板宽可跌到 ~150px)下内容不许横向溢出面板——
    溢出会画到面板外叠在工作区上,看起来就是「检查器和页面叠加」。
    overflow-x 兜底,insp-sec 内各层允许收缩到 0 再由内容自折行。 */
-.insp-scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px 10px 16px;display:flex;flex-direction:column;gap:8px}
+.insp-scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 0 16px;display:flex;flex-direction:column;gap:0}
 .insp-scroll .insp-sec{min-width:0}
 .insp-scroll .dl dd{min-width:0;overflow-wrap:anywhere}
 .insp-scroll .fname b{max-width:100%}
-/* 分组卡:玻璃面板之上再立一层实心卡。此前每组只有 16px 间距 + 一条 1px 分隔线,
-   卡片/输入框/按钮全是同一个模子,四块连读像一份表单;卡靠底色差 + 顶部内高光 + 小投影分层。 */
-.insp-sec{margin-top:0;padding:10px 12px;border:1px solid var(--card-line);border-radius:var(--r-card);background:var(--card-bg);box-shadow:var(--card-shadow),inset 0 1px 0 var(--card-edge)}
-/* 分组容器:整块一张卡,组内用发丝线分隔。六张等重的浮卡会互相抵消层级,
-   并排看就是「一堆盒子」;Apple 的做法是一块内容组 + 组内分隔线 */
-.insp-group{background:var(--card-bg);border:1px solid var(--card-line);border-radius:var(--r-card);box-shadow:var(--card-shadow);overflow:hidden}
-.insp-group>.insp-sec{padding:10px 12px;border:0;border-top:1px solid var(--card-line);border-radius:0;background:none;box-shadow:none}
+/* 检查器是常驻侧栏,不再用浮卡分组:整列贴边,靠发丝线切分。 */
+.insp-sec{margin-top:0;padding:12px 14px;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none}
+.insp-group{background:none;border:0;border-radius:0;box-shadow:none;overflow:visible}
+.insp-group>.insp-sec{padding:12px 14px;border:0;border-top:1px solid var(--line);border-radius:0;background:none;box-shadow:none}
 .insp-group>.insp-sec:first-child{border-top:0}
-/* 首块是标题卡:偏冷底色把「这是什么素材」从属性里抬出来,名字直接 17px 落位 */
-.insp-id{background:linear-gradient(180deg,var(--acc-tint),transparent 78%),var(--card-bg);padding:10px 12px 9px}
+/* 首块是标题区:不另铺色带，和下面的文件信息同属一块面板 */
+.insp-id{padding:12px 14px 10px;border-bottom:1px solid var(--line)}
 .insp-h{display:flex;align-items:center;gap:6px;font-size:var(--fs-cap);font-weight:600;letter-spacing:.03em;color:var(--t2);margin-bottom:7px}
 .insp-h .ic{width:var(--ic-sm);height:var(--ic-sm);color:var(--t3)}
 .fname{display:flex;align-items:center;gap:7px;min-height:var(--h-xs)}
@@ -64,14 +61,12 @@
 .sugg button{font-size:var(--fs-cap);color:var(--t3);padding:3px 9px;border:1px dashed var(--field-line);border-radius:var(--r-pill);cursor:pointer}
 .sugg button:hover:not([disabled]){color:var(--acc2);border-color:var(--acc)}
 .sugg button.used{opacity:.3;cursor:default}
-/* 颜色构造:五块并排,圆角收一档;色值走等宽,避免百分比随数字宽度抖动 */
-.palette{display:flex;gap:6px;margin-bottom:2px}
-.palette .pal{flex:1;min-width:0;height:36px;border-radius:var(--r-sm);display:flex;flex-direction:column;justify-content:flex-end;padding:4px 5px;border:1px solid rgba(255,255,255,.14);cursor:pointer;transition:box-shadow var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
-.palette .pal:hover{box-shadow:inset 0 0 0 1px rgba(255,255,255,.55);transform:translateY(-1px)}
-/* 色卡只留六位色值:52px 宽塞「百分比 + 色值」两行会把色值截成 #293…,
-   百分比改挂 title */
-.palette .pal em{display:none}
-.palette .pal span{font:500 10.5px/1.3 var(--font-mono);letter-spacing:-.01em;color:rgba(255,255,255,.92);text-shadow:0 1px 3px rgba(0,0,0,.55);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 颜色构造:贴边成一条连续色带，和标题/文件信息同属一块面板 */
+.palette{display:flex;gap:0;margin:0;height:26px;flex:none;overflow:hidden}
+.palette .pal{flex:1;min-width:0;height:100%;border-radius:0;display:flex;align-items:center;justify-content:center;padding:0;border:0;overflow:hidden}
+/* 占比直接压在色块上，不加底;文字颜色由组件按底色亮度选黑/白 */
+.palette .pal em{display:block;font-style:normal;font-size:var(--fs-micro);font-weight:600;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.palette .pal span{display:none}
 /* 本机目录 / 来源链接 / 备注:卡内控件用 --field-*,比卡片再深一层 */
 .dirin{display:flex;align-items:center;gap:7px;width:100%;min-width:0;height:var(--h-sm);padding:0 10px;background:var(--field-bg);border:1px solid var(--field-line);box-shadow:var(--field-shadow);border-radius:var(--r-sm);color:var(--t2);font-size:var(--fs-body);text-align:left;transition:border-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out)}
 .dirin:hover{border-color:var(--acc-line);color:var(--t1)}

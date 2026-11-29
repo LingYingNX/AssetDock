@@ -11,6 +11,7 @@ import {
 } from './thumbnailDecoder'
 import { ensureBlendPreview, ExternalPreviewError } from './externalPreview'
 import { DOCUMENT_RENDERER_VERSION } from '../../shared/thumbnailConfig'
+import { sharpTask } from './sharpInput'
 
 /**
  * 库内缩略图缓存:<库>/.mediahub/thumbs/
@@ -143,6 +144,8 @@ export async function flushManifest(libPath: string): Promise<void> {
 const THUMB_CONCURRENCY = 4
 let running = 0
 const waiters: Array<() => void> = []
+/** 同一指纹的生成请求合并:拖动列宽会反复重挂卡片,不能每次都排队重解码 */
+const inflightThumbs = new Map<string, Promise<{ path: string; placeholder: boolean }>>()
 
 async function acquireSlot(): Promise<void> {
   if (running < THUMB_CONCURRENCY) {
@@ -175,7 +178,7 @@ async function placeholderJpeg(label: string): Promise<Buffer> {
       fill="#2C3444" text-anchor="middle">${label}</text>
   </svg>`
   const sharp = (await import('sharp')).default
-  return sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer()
+  return sharpTask(() => sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer())
 }
 
 /**
@@ -235,7 +238,11 @@ export async function ensureThumb(
     return { path: target, placeholder: !!cached.failure }
   }
 
-  return enqueue(async () => {
+  const key = `${target}\0${wantLook}`
+  const inflight = inflightThumbs.get(key)
+  if (inflight) return inflight
+
+  const task = enqueue(async () => {
     const fresh = await loadManifest(libPath)
     const freshEntry = fresh.entries[fingerprint]
     if (matches(freshEntry) && await fileExists(target)) {
@@ -320,6 +327,11 @@ export async function ensureThumb(
     scheduleFlush(libPath)
     return { path: target, placeholder }
   })
+  inflightThumbs.set(key, task)
+  void task.finally(() => {
+    if (inflightThumbs.get(key) === task) inflightThumbs.delete(key)
+  }).catch(() => undefined)
+  return task
 }
 
 /**
@@ -359,8 +371,14 @@ export async function removeThumbs(libPath: string, fingerprints: string[]): Pro
   for (const fingerprint of fingerprints) {
     if (!fingerprint) continue
     if (manifest.entries[fingerprint]) delete manifest.entries[fingerprint]
-    await rm(thumbPath(libPath, fingerprint), { force: true }).catch(() => undefined)
     removed++
+  }
+  /* 文件删除是 I/O 等待,按小批并发跑;32 在 SSD 上明显快于逐张 await,也不会撑爆句柄 */
+  const DELETE_BATCH = 32
+  for (let i = 0; i < fingerprints.length; i += DELETE_BATCH) {
+    await Promise.all(fingerprints.slice(i, i + DELETE_BATCH)
+      .filter(Boolean)
+      .map((fingerprint) => rm(thumbPath(libPath, fingerprint), { force: true }).catch(() => undefined)))
   }
   if (removed > 0) await flushManifest(libPath)
   return removed
@@ -383,7 +401,19 @@ export async function removeThumbsIfUnused(
   libraryId: number,
   fingerprints: string[]
 ): Promise<number> {
-  const safe = fingerprints.filter((fp) => fp && !fingerprintInUse(db, libraryId, fp))
+  const unique = [...new Set(fingerprints.filter(Boolean))]
+  if (unique.length === 0) return 0
+  /* 每行一次 fingerprintInUse 在万级回收站里就是上万次查询;分批一次查回仍在用的集合 */
+  const CHUNK = 500
+  const inUse = new Set<string>()
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const batch = unique.slice(i, i + CHUNK)
+    const rows = db
+      .prepare(`SELECT DISTINCT fingerprint FROM assets WHERE library_id = ? AND deleted_at IS NULL AND fingerprint IN (${batch.map(() => '?').join(',')})`)
+      .all(libraryId, ...batch) as { fingerprint: string }[]
+    for (const row of rows) inUse.add(row.fingerprint)
+  }
+  const safe = unique.filter((fp) => !inUse.has(fp))
   return safe.length > 0 ? removeThumbs(libPath, safe) : 0
 }
 

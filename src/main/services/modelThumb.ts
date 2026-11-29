@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import sharp from 'sharp'
+import { sharpTask } from './sharpInput'
 
 const RENDER_WIDTH = 900
 const RENDER_HEIGHT = 675
@@ -60,8 +61,8 @@ export async function renderModelPreviewPng(url: string, format: string): Promis
 
 export async function renderModelThumbJpeg(url: string, format: string, size: number): Promise<Buffer> {
   const png = await renderModelPreviewPng(url, format)
-  return sharp(png)
+  return sharpTask(() => sharp(png)
     .resize(size, size, { fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 84, mozjpeg: true })
-    .toBuffer()
+    .toBuffer())
 }

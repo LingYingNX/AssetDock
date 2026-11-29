@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { isPreviewDecoded, markPreviewDecoded } from '../data/preview-cache'
 import { useUI } from '../store/ui'
@@ -30,7 +30,7 @@ function dragPreview(count: number): HTMLDivElement {
   return preview
 }
 
-export function Card({ a, view, selectionOrder }: { a: Asset; view: string; selectionOrder?: string[] }): React.JSX.Element {
+function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selectionOrder?: string[] }): React.JSX.Element {
   const selected = useUI((s) => s.selectedSet.has(a.id))
   /* 选中块里共享边只由下面那行画,避免上下两圈描边在接缝叠粗 */
   const selEnd = useUI((s) => {
@@ -60,6 +60,8 @@ export function Card({ a, view, selectionOrder }: { a: Asset; view: string; sele
     ? (a.dbId != null ? thumbSrc : `/@fs/${a.previewUrl}`)
     : ''
   const [imgLoaded, setImgLoaded] = useState(() => isPreviewDecoded(previewKey))
+  /* 100ms 内就从缓存/内存解码完的图直接显形,不再播 400ms 淡入 */
+  const [imgInstant, setImgInstant] = useState(false)
   /* GIF 缩略图是静态帧,悬停时换成原图让浏览器播动画;离开即卸载,停掉解码与合成 */
   const [gifLive, setGifLive] = useState(false)
   const [zoom, setZoom] = useState<{ left: number; top: number; width: number; origin: string; open: boolean } | null>(null)
@@ -68,12 +70,16 @@ export function Card({ a, view, selectionOrder }: { a: Asset; view: string; sele
   const [gifReady, setGifReady] = useState(false)
   const [inView, setInView] = useState(false)
   const cardRef = useRef<HTMLElement | null>(null)
+  const imgMountedAt = useRef(0)
   const dragPreviewRef = useRef<HTMLDivElement | null>(null)
+  const imgRef = useCallback((el: HTMLImageElement | null) => {
+    imgMountedAt.current = el ? (imgMountedAt.current || performance.now()) : 0
+  }, [])
 
   useEffect(() => {
     const card = cardRef.current
     if (!card) return
-    return onceInView(card, () => setInView(true))
+    return onceInView(card, () => setInView(true), card.closest('.gridwrap'))
   }, [])
 
   const cls = [
@@ -216,10 +222,15 @@ export function Card({ a, view, selectionOrder }: { a: Asset; view: string; sele
             alt={a.name}
             width={a.width ?? undefined}
             height={a.height ?? undefined}
+            ref={imgRef}
             loading="lazy"
             decoding="async"
-            className={imgLoaded ? 'loaded' : ''}
-            onLoad={() => { setImgLoaded(true); markPreviewDecoded(previewKey) }}
+            className={`${imgLoaded ? 'loaded' : ''}${imgInstant ? ' instant' : ''}`}
+            onLoad={() => {
+              setImgInstant(performance.now() - imgMountedAt.current < 100)
+              setImgLoaded(true)
+              markPreviewDecoded(previewKey)
+            }}
             draggable={false}
           />
         ) : a.type === 'model' ? (
@@ -347,3 +358,6 @@ export function Card({ a, view, selectionOrder }: { a: Asset; view: string; sele
     </>
   )
 }
+
+/* 列宽/布局变化时父级会重渲染,卡片自身的 props 没变就不必跟着跑一遍选择器和事件绑定。 */
+export const Card = memo(CardView)

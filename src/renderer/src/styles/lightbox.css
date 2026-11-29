@@ -305,7 +305,8 @@ input[type=range].pv-vol-fader::-webkit-slider-thumb{-webkit-appearance:none;wid
 .css-error .ic{width:var(--ic-md);height:var(--ic-md)}
 .css-toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:var(--r-md);font-size:var(--fs-body);background:var(--bg4);border:1px solid var(--line2);box-shadow:0 10px 28px rgba(20,60,120,.18);backdrop-filter:blur(16px) saturate(1.6)}
 .css-toast.err{color:#B4232C}
-:root[data-theme="dark"] .css-toast.err{color:#FF9AA2}
+:root[data-theme="dark"] .css-toast.err,
+:root[data-theme="acrylic"] .css-toast.err{color:#FF9AA2}
 
 @media (max-width:1180px){
   .pv-body.style-body{grid-template-columns:minmax(0,1fr)}

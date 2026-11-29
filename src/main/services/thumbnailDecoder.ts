@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises'
 import sharp from 'sharp'
 import { formatSpec, type AssetFormat } from '../../shared/formats'
 import { MediaProcessError, runFfmpeg } from './ffmpeg'
+import { isSharpLoadable, sharpTask } from './sharpInput'
 
 export type ThumbnailFailureKind = 'unsupported' | 'corrupt' | 'timeout' | 'too-large' | 'missing-tool' | 'encrypted'
 
@@ -68,7 +69,10 @@ async function ffmpegPng(absPath: string, filter: string, keyframeOnly = false):
 }
 
 async function decodeSharp(absPath: string): Promise<Buffer> {
-  return sharp(absPath).rotate().png().toBuffer()
+  if (!(await isSharpLoadable(absPath))) {
+    throw new ThumbnailDecodeError('unreadable or unknown image header', 'corrupt')
+  }
+  return sharpTask(() => sharp(absPath).rotate().png().toBuffer())
 }
 
 async function decodeHeic(absPath: string): Promise<Buffer> {
@@ -220,9 +224,9 @@ export async function decodeThumbnailSourceWith(
 
 export async function createThumbnailJpeg(format: AssetFormat, absPath: string): Promise<Buffer> {
   const source = await decodeThumbnailSource(format, absPath)
-  return sharp(source)
+  return sharpTask(() => sharp(source)
     .rotate()
     .resize(640, 640, { fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 84, mozjpeg: true })
-    .toBuffer()
+    .toBuffer())
 }

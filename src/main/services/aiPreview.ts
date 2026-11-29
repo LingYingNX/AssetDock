@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { collectOrphanFingerprintFiles, fileExists } from './cacheFiles'
 import { renderPdfPagePng } from './thumbnailDecoder'
+import { sharpTask } from './sharpInput'
 
 const active = new Map<string, Promise<string>>()
 
@@ -37,7 +38,7 @@ export function ensureAiPagePreview(
     await mkdir(aiPreviewDir(libPath), { recursive: true })
     const temp = `${target}.tmp-${process.pid}-${Date.now()}.jpg`
     try {
-      await sharp(preview.png).jpeg({ quality: 90, mozjpeg: true }).toFile(temp)
+      await sharpTask(() => sharp(preview.png).jpeg({ quality: 90, mozjpeg: true }).toFile(temp))
       const { rename, rm } = await import('node:fs/promises')
       await rename(temp, target)
       await rm(temp, { force: true }).catch(() => undefined)

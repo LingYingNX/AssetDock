@@ -638,6 +638,14 @@ describe('restoreUiPrefs: 主题引导', () => {
     expect(setItem).toHaveBeenCalledWith('mediahub.theme', 'light')
   })
 
+  it('applies and mirrors frosted and acrylic themes from preferences', async () => {
+    for (const theme of ['frosted', 'acrylic'] as const) {
+      const { attrs, setItem } = await loadTheme({ preferences: JSON.stringify({ theme }) })
+      expect(attrs['data-theme']).toBe(theme)
+      expect(setItem).toHaveBeenCalledWith('mediahub.theme', theme)
+    }
+  })
+
   it('does not overwrite the first-paint mirror when the preferences read fails', async () => {
     vi.resetModules()
     const attrs: Record<string, string> = { 'data-theme': 'dark' }
@@ -868,7 +876,7 @@ describe('collapsed folder state across libraries', () => {
   })
 })
 
-describe('destructive operations ask first', () => {
+describe('destructive operations', () => {
   const TRASHED = { ...ROW(1, 'gone'), deleted_at: '2026-10-01T00:00:00.000Z' }
 
   const load = async (
@@ -877,10 +885,12 @@ describe('destructive operations ask first', () => {
   ): Promise<{
     useUI: typeof import('../src/renderer/src/store/ui').useUI
     confirm: ReturnType<typeof vi.fn>
+    list: ReturnType<typeof vi.fn>
     toasts: { text: string; kind: string }[]
   }> => {
     const confirm = vi.fn().mockReturnValue(answer)
     const toasts: { text: string; kind: string }[] = []
+    const list = vi.fn().mockResolvedValue({ assets: [] })
     vi.stubGlobal('window', {
       setTimeout,
       clearTimeout,
@@ -889,7 +899,7 @@ describe('destructive operations ask first', () => {
         assets: {
           emptyTrash: calls.emptyTrash,
           purge: calls.purge,
-          list: vi.fn().mockResolvedValue({ assets: [] })
+          list
         },
         folders: { list: vi.fn().mockResolvedValue({ paths: [] }), styles: vi.fn().mockResolvedValue({ styles: [] }) }
       }
@@ -905,40 +915,49 @@ describe('destructive operations ask first', () => {
         toasts.push({ text, kind })
       }
     })
-    return { useUI: mod.useUI, confirm, toasts }
+    return { useUI: mod.useUI, confirm, list, toasts }
   }
 
-  it('sends nothing when the confirmation is dismissed', async () => {
+  it('purges from trash immediately without a confirmation', async () => {
     const calls = { emptyTrash: vi.fn().mockResolvedValue({ ok: true }), purge: vi.fn().mockResolvedValue({ ok: true, purged: 1 }) }
-    const { useUI } = await load(false, calls)
-
-    useUI.getState().purgeAsset('a1')
-    useUI.getState().emptyTrash()
-    await Promise.resolve()
-
-    expect(calls.purge).not.toHaveBeenCalled()
-    expect(calls.emptyTrash).not.toHaveBeenCalled()
-  })
-
-  it('sends one request after confirmation, with the consequence spelled out', async () => {
-    const calls = { emptyTrash: vi.fn().mockResolvedValue({ ok: true }), purge: vi.fn().mockResolvedValue({ ok: true, purged: 1 }) }
-    const { useUI, confirm } = await load(true, calls)
+    const { useUI, confirm, list } = await load(false, calls)
 
     useUI.getState().purgeAsset('a1')
     await vi.waitFor(() => expect(calls.purge).toHaveBeenCalledTimes(1))
-    expect(calls.purge).toHaveBeenCalledWith(7, [1])
 
-    const purgeText = String(confirm.mock.calls[0][0])
-    expect(purgeText).toContain('1 条')
-    expect(purgeText).toContain('不删除磁盘原文件')
+    expect(calls.purge).toHaveBeenCalledWith(7, [1])
+    expect(confirm).not.toHaveBeenCalled()
+    expect(useUI.getState().purgeProgress?.label).toBe('正在彻底删除')
+    await vi.waitFor(() => expect(useUI.getState().assets).toHaveLength(0))
+    await vi.waitFor(() => expect(useUI.getState().purgeProgress).toBeNull())
+    expect(list).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing when the empty-trash confirmation is dismissed', async () => {
+    const calls = { emptyTrash: vi.fn().mockResolvedValue({ ok: true }), purge: vi.fn().mockResolvedValue({ ok: true, purged: 1 }) }
+    const { useUI } = await load(false, calls)
 
     useUI.getState().emptyTrash()
+    await Promise.resolve()
+
+    expect(calls.emptyTrash).not.toHaveBeenCalled()
+  })
+
+  it('empties the trash after confirmation, with disk deletion spelled out', async () => {
+    const calls = { emptyTrash: vi.fn().mockResolvedValue({ ok: true }), purge: vi.fn().mockResolvedValue({ ok: true, purged: 1 }) }
+    const { useUI, confirm, list } = await load(true, calls)
+
+    useUI.getState().emptyTrash()
+    expect(useUI.getState().purgeProgress?.label).toBe('正在清空回收站')
     await vi.waitFor(() => expect(calls.emptyTrash).toHaveBeenCalledTimes(1))
     expect(calls.emptyTrash).toHaveBeenCalledWith(7)
 
-    const emptyText = String(confirm.mock.calls[1][0])
+    const emptyText = String(confirm.mock.calls[0][0])
     expect(emptyText).toContain('1 条')
-    expect(emptyText).toContain('不删除磁盘原文件')
+    expect(emptyText).toContain('磁盘原文件')
+    await vi.waitFor(() => expect(useUI.getState().assets).toHaveLength(0))
+    await vi.waitFor(() => expect(useUI.getState().purgeProgress).toBeNull())
+    expect(list).not.toHaveBeenCalled()
   })
 
   it('reports a failed purge and re-reads the library', async () => {
@@ -951,6 +970,18 @@ describe('destructive operations ask first', () => {
     expect(calls.purge).toHaveBeenCalledTimes(1)
     expect(toasts[0].kind).toBe('warn')
     expect(toasts[0].text).toContain('失败')
+  })
+
+  it('reports files that could not be deleted and keeps their records', async () => {
+    const calls = { emptyTrash: vi.fn().mockResolvedValue({ ok: true }), purge: vi.fn().mockResolvedValue({ ok: false, purged: 1, failed: 1 }) }
+    const { useUI, toasts } = await load(true, calls)
+
+    useUI.getState().purgeAsset('a1')
+    await vi.waitFor(() => expect(toasts).toHaveLength(1))
+
+    expect(toasts[0].kind).toBe('warn')
+    expect(toasts[0].text).toContain('未能删除')
+    expect(toasts[0].text).toContain('保留')
   })
 })
 
@@ -1255,8 +1286,8 @@ describe('selection and library switch hygiene', () => {
   })
 
   it('trashes every explicitly selected asset instead of only the active one', async () => {
-    const update = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('window', { setTimeout, clearTimeout, windowApi: { assets: { update } } })
+    const trash = vi.fn().mockResolvedValue({ trashed: 2, failed: 0 })
+    vi.stubGlobal('window', { setTimeout, clearTimeout, windowApi: { assets: { trash } } })
     const { useUI } = await import('../src/renderer/src/store/ui')
     useUI.setState({
       assets: [asset('a1'), asset('a2'), asset('a3')] as never,
@@ -1270,7 +1301,8 @@ describe('selection and library switch hygiene', () => {
 
     useUI.getState().trashAssets(useUI.getState().selectedIds)
 
-    expect(update).toHaveBeenCalledTimes(2)
+    expect(trash).toHaveBeenCalledTimes(1)
+    expect(trash).toHaveBeenCalledWith(1, [1, 2])
     expect(useUI.getState().selectedIds).toEqual([])
     expect(useUI.getState().assets.filter((item) => item.deletedAt).map((item) => item.id)).toEqual(['a1', 'a2'])
     expect(useUI.getState().lightboxId).toBeNull()
@@ -1376,6 +1408,31 @@ describe('selection and library switch hygiene', () => {
     expect(reload).toHaveBeenCalled()
   })
 
+  it('reorders library tabs and persists the new order', async () => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('window', {
+      windowApi: {
+        tabs: { save },
+        state: { set: vi.fn().mockResolvedValue({ ok: true }) }
+      }
+    })
+    const { useUI } = await import('../src/renderer/src/store/ui')
+    useUI.setState({
+      tabs: [
+        { id: 't1', name: 'one', libraryId: 1 },
+        { id: 't2', name: 'two', libraryId: 2 },
+        { id: 't3', name: 'three', libraryId: 3 }
+      ],
+      activeTabId: 't2'
+    })
+
+    useUI.getState().moveTab('t1', 2)
+
+    expect(useUI.getState().tabs.map((tab) => tab.id)).toEqual(['t2', 't3', 't1'])
+    expect(useUI.getState().activeTabId).toBe('t2')
+    expect(save).toHaveBeenCalledWith([2, 3, 1])
+  })
+
   it('keeps the preferences dialog open when closing the active library tab from it', async () => {
     vi.stubGlobal('window', {
       windowApi: {
@@ -1464,6 +1521,35 @@ describe('asset cache across library tabs', () => {
     expect(useUI.getState().assets).toHaveLength(2)
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('paints the first page before the rest of the library arrives', async () => {
+    const rest = deferred<{ assets: Record<string, unknown>[] }>()
+    const list = vi.fn()
+      .mockResolvedValueOnce({
+        assets: [ROW(1, 'first')],
+        next: { importedAt: '2026-09-05T00:00', id: 1 }
+      })
+      .mockReturnValueOnce(rest.promise)
+    stubWindow(list)
+    vi.resetModules()
+    const { useUI } = await import('../src/renderer/src/store/ui')
+    useUI.setState({
+      tabs: [{ id: 'a91', name: 'A', libraryId: 91 }],
+      activeTabId: 'a91',
+      assets: [],
+      mode: 'empty'
+    })
+
+    useUI.getState().reloadActiveLibrary()
+    await vi.waitFor(() => expect(useUI.getState().assets).toHaveLength(1))
+    expect(useUI.getState().mode).toBe('library')
+    expect(useUI.getState().assets[0].name).toBe('first')
+
+    rest.resolve({ assets: [ROW(2, 'second')] })
+    await vi.waitFor(() => expect(useUI.getState().assets).toHaveLength(2))
+    expect(useUI.getState().assets.map((asset) => asset.name)).toEqual(['first', 'second'])
+    expect(list).toHaveBeenLastCalledWith(91, { before: { importedAt: '2026-09-05T00:00', id: 1 } })
   })
 
   it('refreshes the cached library when it changed while inactive', async () => {

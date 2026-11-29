@@ -16,7 +16,7 @@
      按用户要求不参与这次统一,单独保留原值。 */
   --r-s:6px; --r-m:8px; --r-l:10px;
   --r-menu:6px;
-  --r-window:5px;
+  --r-window:6px;
   /* ---- 尺度阶梯:控件级圆角/高度/图标/字号 ----
      四个控件半径现在同值 5px:名字保留下来是为了不打断各处的语义引用,
      将来若要重新分档,改这里一处即可。
@@ -125,6 +125,76 @@
   --scroll-thumb:rgba(255,255,255,.16); --scroll-thumb-hover:rgba(255,255,255,.28);
   color-scheme:dark;
 }
+
+/* 毛玻璃主题:Apple 浅色材质 —— 中性冷灰底 + 低饱和天光,白色 vibrancy 面板靠发丝线分层 */
+:root[data-theme="frosted"]{
+  --bg0:#EDEEF2; --bg1:rgba(255,255,255,.55); --bg2:rgba(250,251,253,.66); --bg3:rgba(120,120,128,.10); --bg4:rgba(120,120,128,.16);
+  --line:rgba(60,60,67,.10); --line2:rgba(60,60,67,.20);
+  --guide-line:#C6C9D0;
+  --ctl-line:rgba(60,60,67,.14); --ctl-line-hover:rgba(0,122,255,.45);
+  --t1:#1D1D1F; --t2:#303033; --t3:#3C3C43;
+  --acc:#007AFF; --acc2:#0062CC; --acc-soft:rgba(0,122,255,.12); --acc-line:rgba(0,122,255,.40);
+  --star:#E8A33D; --star-off:rgba(60,60,67,.28); --danger:#D70015; --danger-soft:rgba(215,0,21,.10);
+  --ok:#1C8C4B; --warn:#A55A00;
+  --sheen-1:rgba(255,255,255,.92);
+  --sheen-2:rgba(255,255,255,.34);
+  --sheen-3:rgba(255,255,255,.10);
+  --sheen-4:rgba(255,255,255,.70);
+  --surface:rgba(255,255,255,.42);
+  --hatch:rgba(60,60,67,.06);
+  --sep:rgba(60,60,67,.12);
+  --ink:#1D1D1F;
+  --shadow-panel:0 14px 40px rgba(0,0,0,.08);
+  --acc-tint:rgba(0,122,255,.12);
+  --card-bg:rgba(255,255,255,.58);
+  --card-line:rgba(60,60,67,.10);
+  --card-edge:rgba(255,255,255,.92);
+  --card-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 18px -6px rgba(0,0,0,.08);
+  --rail:2px;
+  --field-bg:rgba(120,120,128,.10);
+  --field-line:rgba(60,60,67,.12);
+  --field-shadow:none;
+  --menu-solid:rgba(250,250,252,.85);
+  --tb-1:rgba(252,252,253,.82); --tb-2:rgba(244,245,248,.72); --tab-bg:rgba(255,255,255,.60);
+  --scroll-thumb:rgba(60,60,67,.24); --scroll-thumb-hover:rgba(60,60,67,.38);
+  --font:"SF Pro Text","Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --font-mono:"SF Mono","Cascadia Mono",Consolas,monospace;
+  color-scheme:light;
+}
+
+/* 亚克力主题:深空烟熏材质 + 微粒噪点 + 霓虹微光高光边 */
+:root[data-theme="acrylic"]{
+  --bg0:#080C15; --bg1:rgba(18,24,38,.48); --bg2:rgba(255,255,255,.07); --bg3:rgba(255,255,255,.09); --bg4:rgba(255,255,255,.14);
+  --line:rgba(255,255,255,.15); --line2:rgba(255,255,255,.24);
+  --guide-line:#4C586E;
+  --ctl-line:rgba(255,255,255,.17); --ctl-line-hover:rgba(56,189,248,.52);
+  --t1:#F1F5FB; --t2:#CBD5E5; --t3:#98A9C2;
+  --acc:#38BDF8; --acc2:#7DD3FC; --acc-soft:rgba(56,189,248,.20); --acc-line:rgba(56,189,248,.55);
+  --star:#E8A33D; --star-off:#5B677E; --danger:#F0737C; --danger-soft:rgba(240,115,124,.16);
+  --ok:#34C08A; --warn:#D99A44;
+  --sheen-1:rgba(255,255,255,.12);
+  --sheen-2:rgba(255,255,255,.03);
+  --sheen-3:rgba(255,255,255,.01);
+  --sheen-4:rgba(56,189,248,.05);
+  --surface:rgba(16,22,34,.52);
+  --hatch:rgba(255,255,255,.09);
+  --sep:rgba(255,255,255,.16);
+  --ink:#F1F5FB;
+  --shadow-panel:0 22px 54px rgba(0,0,0,.54);
+  --acc-tint:rgba(56,189,248,.14);
+  --card-bg:rgba(22,30,45,.56);
+  --card-line:rgba(255,255,255,.14);
+  --card-edge:rgba(255,255,255,.22);
+  --card-shadow:0 8px 24px rgba(0,0,0,.38);
+  --rail:2px;
+  --field-bg:rgba(9,13,22,.46);
+  --field-line:rgba(255,255,255,.14);
+  --field-shadow:none;
+  --menu-solid:rgba(17,23,35,.78);
+  --tb-1:rgba(24,32,48,.66); --tb-2:rgba(15,20,31,.52); --tab-bg:rgba(255,255,255,.05);
+  --scroll-thumb:rgba(255,255,255,.18); --scroll-thumb-hover:rgba(255,255,255,.32);
+  color-scheme:dark;
+}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body,#root{height:100%}
 /* 圆角窗口:窗口透明,由 html 层裁出圆角,内容与背景渐变一起被切齐 */
@@ -159,6 +229,29 @@ html[data-pref-open] body{
 }
 :root[data-theme="dark"][data-pref-open] body{
   background:linear-gradient(180deg,#1B1C1F,#141518);
+}
+:root[data-theme="frosted"] body{
+  background:transparent;
+}
+:root[data-theme="frosted"][data-pref-open] body{
+  background:transparent;
+}
+:root[data-theme="acrylic"] body{
+  background:
+    radial-gradient(660px 520px at 8% 16%,rgba(14,165,233,.40),transparent 60%),
+    radial-gradient(580px 500px at 14% 86%,rgba(59,130,246,.32),transparent 60%),
+    radial-gradient(680px 540px at 90% 18%,rgba(139,92,246,.38),transparent 60%),
+    radial-gradient(620px 500px at 82% 84%,rgba(20,184,166,.26),transparent 62%),
+    radial-gradient(740px 540px at 52% 48%,rgba(37,99,235,.16),transparent 64%),
+    linear-gradient(155deg,#070A12 0%,#0A0E19 52%,#050810 100%);
+}
+:root[data-theme="acrylic"][data-pref-open] body{
+  background:
+    radial-gradient(660px 520px at 8% 16%,rgba(14,165,233,.36),transparent 60%),
+    radial-gradient(580px 500px at 14% 86%,rgba(59,130,246,.28),transparent 60%),
+    radial-gradient(680px 540px at 90% 18%,rgba(139,92,246,.34),transparent 60%),
+    radial-gradient(620px 500px at 82% 84%,rgba(20,184,166,.22),transparent 62%),
+    linear-gradient(155deg,#070A12 0%,#0A0E19 52%,#050810 100%);
 }
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation}
 /* 按压反馈:轻微收缩给出触感,透明度不压太低,避免按钮像被禁用 */

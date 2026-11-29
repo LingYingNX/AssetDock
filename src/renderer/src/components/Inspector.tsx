@@ -5,6 +5,12 @@ import { infoRows } from '../data/query'
 import { Icon } from './Icons'
 import { formatSpec } from '../../../shared/formats'
 
+/** 色块上的占比文字：按底色亮度选黑/白，保证直接压在色块上也能读 */
+function inkOn(hex: string): string {
+  const n = Number.parseInt(hex.slice(1), 16)
+  return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 140 ? '#111' : '#fff'
+}
+
 export function Inspector(): React.JSX.Element {
   const assets = useUI((s) => s.assets)
   const activeId = useUI((s) => s.activeId)
@@ -45,7 +51,7 @@ export function Inspector(): React.JSX.Element {
           <div className="palette">
             {a.palette.map((p) => (
               <div key={p.hex} className="pal" style={{ background: p.hex }} title={`${p.ratio}% ${p.hex}`}>
-                <em>{p.ratio}%</em>
+                <em style={{ color: inkOn(p.hex) }}>{p.ratio}%</em>
                 <span>{p.hex.replace("#", "")}</span>
               </div>
             ))}

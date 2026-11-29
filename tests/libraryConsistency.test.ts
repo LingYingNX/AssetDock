@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { openMemoryDb } from '../src/main/services/db'
-import { isPathWithinRoot, realPathWithinRoot } from '../src/main/services/libResolve'
+import { isPathWithinRoot, realPathWithinRoot, removeFileWithinRoot, removeFilesWithinRoot } from '../src/main/services/libResolve'
 import { closeAllLibHandles, ensureLibraryStorage, openLibDb } from '../src/main/services/libraryDb'
 import { addTag, assetById, listAssetPage, listAssets, removeTag, renameAssetFolder, updateAsset, upsertScanned } from '../src/main/services/store'
 
@@ -99,6 +99,70 @@ describe('library consistency', () => {
       expect(isPathWithinRoot(root, join(root, 'inside.jpg'))).toBe(true)
       expect(isPathWithinRoot(root, join(sibling, 'sibling.jpg'))).toBe(false)
       expect(await realPathWithinRoot(root, join(root, 'escape', 'outside.jpg'))).toBeNull()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  })
+
+  it('deletes library files but never outside paths', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'mediahub-remove-'))
+    const root = join(parent, 'Media')
+    const outside = join(parent, 'outside')
+    try {
+      await mkdir(root)
+      await mkdir(outside)
+      await writeFile(join(root, 'inside.jpg'), 'inside')
+      await writeFile(join(outside, 'outside.jpg'), 'outside')
+      await symlink(outside, join(root, 'escape'), 'junction')
+
+      expect(await removeFileWithinRoot(root, join(root, 'inside.jpg'))).toBe(true)
+      await expect(access(join(root, 'inside.jpg'))).rejects.toThrow()
+      expect(await removeFileWithinRoot(root, join(root, 'missing.jpg'))).toBe(true)
+      expect(await removeFileWithinRoot(join(parent, 'gone'), join(parent, 'gone', 'a.jpg'))).toBe(false)
+      expect(await removeFileWithinRoot(root, join(root, 'escape', 'outside.jpg'))).toBe(false)
+      await expect(access(join(outside, 'outside.jpg'))).resolves.toBeUndefined()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  })
+
+  it('removes an in-library symlink without deleting the file it points to', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'mediahub-remove-link-'))
+    const root = join(parent, 'Media')
+    try {
+      await mkdir(root)
+      await writeFile(join(root, 'real.jpg'), 'real')
+      try {
+        await symlink(join(root, 'real.jpg'), join(root, 'alias.jpg'), 'file')
+      } catch {
+        return // Windows 上无权限创建符号链接时跳过
+      }
+
+      expect(await removeFileWithinRoot(root, join(root, 'alias.jpg'))).toBe(true)
+      await expect(access(join(root, 'alias.jpg'))).rejects.toThrow()
+      await expect(access(join(root, 'real.jpg'))).resolves.toBeUndefined()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  })
+
+  it('deletes a batch with progress and skips out-of-root paths', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'mediahub-remove-batch-'))
+    const root = join(parent, 'Media')
+    const outside = join(parent, 'outside.jpg')
+    try {
+      await mkdir(root)
+      await writeFile(outside, 'outside')
+      const files = Array.from({ length: 70 }, (_, i) => join(root, `${i}.jpg`))
+      await Promise.all(files.map((file) => writeFile(file, 'x')))
+      const progress: number[] = []
+
+      const results = await removeFilesWithinRoot(root, [...files, outside, join(root, 'missing.jpg')], (done) => progress.push(done))
+
+      expect(results.slice(0, 70).every(Boolean)).toBe(true)
+      expect(results.slice(70)).toEqual([false, true])
+      expect(progress).toEqual([32, 64, 72])
+      await expect(access(outside)).resolves.toBeUndefined()
     } finally {
       await rm(parent, { recursive: true, force: true })
     }

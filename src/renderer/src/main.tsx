@@ -1,7 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import App from './App'
 import ModelThumbApp from './ModelThumbApp'
+import { GlassRoot } from './components/GlassRoot'
 import '@fontsource/geist-sans/400.css'
 import '@fontsource/geist-sans/500.css'
 import '@fontsource/geist-sans/600.css'
@@ -25,5 +25,5 @@ import './styles/recovery.css'
 const modelThumb = new URLSearchParams(window.location.search).has('modelThumb')
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  modelThumb ? <ModelThumbApp /> : <React.StrictMode><App /></React.StrictMode>
+  modelThumb ? <ModelThumbApp /> : <React.StrictMode><GlassRoot /></React.StrictMode>
 )

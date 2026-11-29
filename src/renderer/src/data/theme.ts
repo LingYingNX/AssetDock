@@ -1,5 +1,5 @@
 /**
- * 主题:浅色/夜间切换。主题写在 <html data-theme> 上,CSS 令牌按该属性覆盖。
+ * 主题切换。主题写在 <html data-theme> 上,CSS 令牌按该属性覆盖。
  *
  * 记录分两处:
  * - `preferences` 键(主进程 app_state)是权威记录,与其它偏好同一份;
@@ -9,7 +9,19 @@
  * 权威与镜像不一致时以权威为准,启动引导会把镜像校正回来。
  */
 
-export type ThemeMode = 'light' | 'dark'
+export type ThemeMode = 'light' | 'dark' | 'frosted' | 'acrylic'
+
+export interface ThemeOption {
+  id: ThemeMode
+  label: string
+}
+
+export const THEME_OPTIONS: readonly ThemeOption[] = [
+  { id: 'light', label: '白天模式' },
+  { id: 'dark', label: '夜间模式' },
+  { id: 'frosted', label: '毛玻璃' },
+  { id: 'acrylic', label: '亚克力' }
+]
 
 export const THEME_STORAGE_KEY = 'preferences'
 
@@ -19,10 +31,14 @@ export const THEME_STORAGE_KEY = 'preferences'
  */
 export const THEME_MIRROR_KEY = 'mediahub.theme'
 
+export function normalizeTheme(raw: unknown): ThemeMode {
+  return raw === 'dark' || raw === 'frosted' || raw === 'acrylic' ? raw : 'light'
+}
+
 /** 读首帧镜像;缺失或非法一律当浅色,存储不可用也不抛错 */
 export function readMirroredTheme(): ThemeMode {
   try {
-    return window.localStorage.getItem(THEME_MIRROR_KEY) === 'dark' ? 'dark' : 'light'
+    return normalizeTheme(window.localStorage.getItem(THEME_MIRROR_KEY))
   } catch {
     return 'light'
   }
@@ -53,16 +69,17 @@ export function writeMirroredTheme(mode: ThemeMode): void {
  */
 export function applyTheme(mode: ThemeMode): void {
   const root = document.documentElement
+  const next = normalizeTheme(mode)
   // booted 必须在幂等判断之前落定:启动时若保存的是浅色,属性本就缺失,
   // 下面的 currentTheme()===mode 会直接返回——那之后用户第一次真正切换
   // 就会被误当成「启动恢复」而不播过渡。
   const first = !booted
   booted = true
-  if (currentTheme() === mode) return
+  if (currentTheme() === next) return
 
   const commit = (): void => {
-    if (mode === 'dark') root.setAttribute('data-theme', 'dark')
-    else root.removeAttribute('data-theme')
+    if (next === 'light') root.removeAttribute('data-theme')
+    else root.setAttribute('data-theme', next)
   }
 
   // 启动时恢复已保存主题不该播过渡:那是首帧内容,不是用户触发的切换
@@ -90,7 +107,7 @@ let booted = false
 
 /** 读出当前实际生效的主题(属性缺失即浅色) */
 export function currentTheme(): ThemeMode {
-  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
+  return normalizeTheme(document.documentElement.getAttribute('data-theme'))
 }
 
 /** 从偏好 JSON 中解析主题,非法值回退浅色 */
@@ -98,7 +115,7 @@ export function parseTheme(raw: string | null): ThemeMode {
   if (!raw) return 'light'
   try {
     const value = JSON.parse(raw) as { theme?: unknown }
-    return value.theme === 'dark' ? 'dark' : 'light'
+    return normalizeTheme(value.theme)
   } catch {
     return 'light'
   }

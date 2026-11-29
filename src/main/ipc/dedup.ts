@@ -1,11 +1,11 @@
 import { ipcMain } from 'electron'
 import type { DedupRule, DedupScanResult } from '../../shared/types'
 import { send } from '../events'
-import { dHashColor, groupSimilar, normalizeFolder, sortByQuality, splitStoredHash, type DedupInputRow, type DedupKeyed } from '../services/dedup'
+import { colorOf, dHashColor, dHashHex, dedupScanRows, groupSimilar, normalizeFolder, sortByQuality, splitStoredHash, type DedupInputRow, type DedupKeyed } from '../services/dedup'
 import { realPathWithinRoot } from '../services/libResolve'
 import { absPathFor, releaseScope, scopeFor, type Scope } from './context'
 
-/** 逐张算哈希的并发度:sharp 自带线程池,过高只会排队不更快 */
+/** 只并行路径解析/文件头检查;sharp 解码在 sharpInput.ts 里串行排队,避免 libvips 并发崩溃 */
 const HASH_WORKERS = 6
 
 export function registerDedupIpc(): void {
@@ -14,15 +14,11 @@ export function registerDedupIpc(): void {
     if (!s) return { error: '素材库不存在' }
     try {
       const scope = normalizeFolder(folder)
-      const rows = s.db
-        .prepare(
-          `SELECT id, rel_path AS relPath, name, width, height, size_bytes AS sizeBytes, format, fingerprint, phash
-           FROM assets WHERE library_id = ? AND type = 'image' AND missing = 0 AND deleted_at IS NULL
-           ${scope ? 'AND instr(rel_path, ?) = 1' : ''}`
-        )
-        .all(...(scope ? [libraryId, `${scope}/`] : [libraryId])) as DedupInputRow[]
+      const rows = dedupScanRows(s.db, libraryId, scope)
       const total = rows.length
-      const items = await computeHashes(s, rows, (done) => send('dedup:progress', { done, total }))
+      const { items, cached } = await computeHashes(s, rows, rule, (done, workTotal, hit) => {
+        send('dedup:progress', { done, total: workTotal, cached: hit })
+      })
       const groups = groupSimilar(items, rule).map((group) => ({
         candidates: sortByQuality(group).map((row) => ({
           id: row.id,
@@ -34,7 +30,7 @@ export function registerDedupIpc(): void {
           fingerprint: row.fingerprint
         }))
       }))
-      return { scanned: total, groups }
+      return { scanned: total, cached, groups }
     } catch (error) {
       return { error: error instanceof Error ? error.message : '去重扫描失败' }
     } finally {
@@ -50,37 +46,57 @@ export function registerDedupIpc(): void {
 async function computeHashes(
   s: Scope,
   rows: DedupInputRow[],
-  onProgress: (done: number) => void
-): Promise<DedupKeyed[]> {
+  rule: DedupRule,
+  onProgress: (done: number, total: number, cached: number) => void
+): Promise<{ items: DedupKeyed[]; cached: number }> {
   const update = s.db.prepare('UPDATE assets SET phash = ? WHERE id = ?')
   const pending = rows.filter((row) => {
     const stored = splitStoredHash(row.phash)
-    return stored.fp !== row.fingerprint || !stored.color
+    if (stored.fp !== row.fingerprint || !stored.hash) return true
+    /* 色块签名只有严格档用;其余档不要为了补它把整库重新解码 */
+    return rule === 'strict' && !stored.color
   })
-  let done = rows.length - pending.length
+  const cached = rows.length - pending.length
+  const workTotal = pending.length
+  let done = 0
   let cursor = 0
-  const computed = new Map<number, { hash: string; color: string }>()
+  const computed = new Map<number, { hash: string; color?: string }>()
+  onProgress(0, workTotal, cached)
   const worker = async (): Promise<void> => {
     while (cursor < pending.length) {
       const row = pending[cursor++]
+      const stored = splitStoredHash(row.phash)
+      const reusable = stored.fp === row.fingerprint && stored.hash ? stored.hash : null
       const real = await realPathWithinRoot(s.libPath, absPathFor(s, row.relPath))
-      const probe = real ? await dHashColor(real) : null
+      let probe: { hash: string; color?: string } | null = null
+      if (real) {
+        if (reusable) {
+          const color = await colorOf(real)
+          if (color) probe = { hash: reusable, color }
+        } else if (rule === 'strict') {
+          probe = await dHashColor(real)
+        } else {
+          const hash = await dHashHex(real)
+          if (hash) probe = { hash }
+        }
+      }
       if (probe) {
-        update.run(`${row.fingerprint}:${probe.hash}:${probe.color}`, row.id)
+        update.run(`${row.fingerprint}:${probe.hash}${probe.color ? `:${probe.color}` : ''}`, row.id)
         computed.set(row.id, probe)
       }
       done++
-      onProgress(done)
+      onProgress(done, workTotal, cached)
     }
   }
   await Promise.all(Array.from({ length: Math.min(HASH_WORKERS, Math.max(1, pending.length)) }, worker))
   /* 本轮新算的优先(本地行对象的 phash 还是旧值);已存哈希要求前缀即当前指纹,
      对不上且本轮没算出来(解码失败)的行不参与比对 */
-  return rows.flatMap((row) => {
+  return { items: rows.flatMap((row) => {
     const stored = splitStoredHash(row.phash)
+    const sameFile = stored.fp === row.fingerprint
     const fresh = computed.get(row.id)
-    const hash = fresh?.hash ?? (stored.fp === row.fingerprint ? stored.hash : null)
-    const color = fresh?.color ?? stored.color
+    const hash = fresh?.hash ?? (sameFile ? stored.hash : null)
+    const color = fresh?.color ?? (sameFile ? stored.color : null)
     return hash ? [{ ...row, hash, ...(color ? { color } : {}) }] : []
-  })
+  }), cached }
 }

@@ -22,6 +22,10 @@ describe('theme', () => {
   it('reads the mirrored theme and falls back to light', async () => {
     const { mod } = await loadTheme('dark')
     expect(mod.readMirroredTheme()).toBe('dark')
+    const { mod: frosted } = await loadTheme('frosted')
+    expect(frosted.readMirroredTheme()).toBe('frosted')
+    const { mod: acrylic } = await loadTheme('acrylic')
+    expect(acrylic.readMirroredTheme()).toBe('acrylic')
     const { mod: empty } = await loadTheme(null)
     expect(empty.readMirroredTheme()).toBe('light')
     const { mod: junk } = await loadTheme('DARK')
@@ -39,6 +43,8 @@ describe('theme', () => {
   it('parses the theme out of a preferences payload', async () => {
     const { mod } = await loadTheme(null)
     expect(mod.parseTheme('{"theme":"dark"}')).toBe('dark')
+    expect(mod.parseTheme('{"theme":"frosted"}')).toBe('frosted')
+    expect(mod.parseTheme('{"theme":"acrylic"}')).toBe('acrylic')
     expect(mod.parseTheme('{"theme":"light"}')).toBe('light')
     expect(mod.parseTheme('{"theme":"neon"}')).toBe('light')
     expect(mod.parseTheme('{not json')).toBe('light')
@@ -76,8 +82,17 @@ describe('applyTheme', () => {
     applyTheme('light')
     applyTheme('dark')
     expect(attrs['data-theme']).toBe('dark')
+    applyTheme('frosted')
+    expect(attrs['data-theme']).toBe('frosted')
+    applyTheme('acrylic')
+    expect(attrs['data-theme']).toBe('acrylic')
     expect(() => applyTheme('light')).not.toThrow()
     expect(attrs['data-theme']).toBeUndefined()
+  })
+
+  it('exposes all four theme options in row order', async () => {
+    const { THEME_OPTIONS } = await import('../src/renderer/src/data/theme')
+    expect(THEME_OPTIONS.map((t) => t.id)).toEqual(['light', 'dark', 'frosted', 'acrylic'])
   })
 })
 
@@ -112,6 +127,23 @@ describe('first-paint theme script', () => {
     const boot = readSrc('src/renderer/public/theme-boot.js')
     const { THEME_MIRROR_KEY } = await import('../src/renderer/src/data/theme')
     expect(boot).toContain(`localStorage.getItem('${THEME_MIRROR_KEY}')`)
-    expect(boot).toContain("setAttribute('data-theme', 'dark')")
+    for (const saved of ['dark', 'frosted', 'acrylic']) {
+      const attrs: Record<string, string> = {}
+      const fn = new Function('localStorage', 'document', boot)
+      fn(
+        { getItem: (k: string) => (k === THEME_MIRROR_KEY ? saved : null) },
+        { documentElement: { setAttribute: (k: string, v: string) => { attrs[k] = v } } }
+      )
+      expect(attrs['data-theme']).toBe(saved)
+    }
+    for (const saved of ['light', 'neon', null]) {
+      const attrs: Record<string, string> = {}
+      const fn = new Function('localStorage', 'document', boot)
+      fn(
+        { getItem: () => saved },
+        { documentElement: { setAttribute: (k: string, v: string) => { attrs[k] = v } } }
+      )
+      expect(attrs['data-theme']).toBeUndefined()
+    }
   })
 })

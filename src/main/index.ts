@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
+import { appendFile } from 'node:fs/promises'
 import { getDb } from './services/db'
 import { closeAllLibHandles, libDbPath } from './services/libraryDb'
 import { openSqlite } from './services/sqlite'
@@ -13,6 +14,7 @@ import { listLibraries, getAppState, setAppState } from './services/store'
 import { resolveWithinAnyLibrary } from './services/libResolve'
 import { checkForUpdate, downloadUpdate, updateCacheDir } from './services/appUpdate'
 import { send } from './events'
+import { drainRuntimeLog, errorCode, initRuntimeLog, runtimeLog } from './services/runtimeLog'
 
 const DEFAULT_WINDOW = { width: 1600, height: 950 }
 /* 设计基准是 1920×1080。最小尺寸必须明显小于基准,否则窄屏/分屏下窗口本身就被
@@ -247,10 +249,11 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     const userData = app.getPath('userData')
+    initRuntimeLog(userData)
+    runtimeLog('app-start', { version: app.getVersion(), packaged: app.isPackaged })
     initServices(userData)
     registerMediaProtocol()
     registerIpc()
-    await attachWatchersFor(listLibraries(getDb()))
 
   ipcMain.on('window:minimize', (e) => {
     BrowserWindow.fromWebContents(e.sender)?.minimize()
@@ -342,7 +345,15 @@ if (!app.requestSingleInstanceLock()) {
     debugBridge.listen(Number.isInteger(debugPort) && debugPort > 0 ? debugPort : 9223, '127.0.0.1')
   }
 
+  // 窗口先出:迁移与监听都放到窗口后面,冷启动不再等库初始化完成。
+  // 迁移失败只影响对应库,不能拖住整个外壳。
   createWindow()
+  const startupTask = setTimeout(() => {
+    void attachWatchersFor(listLibraries(getDb())).catch((error) => {
+      runtimeLog('startup-watchers-error', { code: errorCode(error) })
+    })
+  }, 3000)
+  startupTask.unref?.()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -350,10 +361,29 @@ if (!app.requestSingleInstanceLock()) {
   })
 }
 
+app.on('render-process-gone', (_event, webContents, details) => {
+  runtimeLog('renderer-gone', { reason: details.reason, exitCode: details.exitCode, webContentsId: webContents.id })
+})
+
+app.on('child-process-gone', (_event, details) => {
+  runtimeLog('child-process-gone', { type: details.type, ...(details.name ? { name: details.name } : {}), reason: details.reason, exitCode: details.exitCode })
+})
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     checkpointAllLibraries()
     closeAllLibHandles()
-    app.quit()
+    void drainRuntimeLog().finally(() => app.quit())
   }
+})
+
+let runtimeLogDrained = false
+app.on('before-quit', (event) => {
+  if (runtimeLogDrained) return
+  event.preventDefault()
+  runtimeLogDrained = true
+  const finalLine = `${JSON.stringify({ time: new Date().toISOString(), pid: process.pid, event: 'app-stop' })}\n`
+  void drainRuntimeLog()
+    .then(async () => appendFile(join(app.getPath('userData'), 'logs', 'assetdock.log'), finalLine, 'utf8').catch(() => undefined))
+    .finally(() => app.quit())
 })

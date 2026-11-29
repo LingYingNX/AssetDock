@@ -15,9 +15,9 @@ import { fmtCount } from '../data/query'
 export function ThumbProgress(): React.JSX.Element | null {
   const progress = useUI((s) => s.thumbProgress)
   const transfer = useUI((s) => s.transferProgress)
+  const purge = useUI((s) => s.purgeProgress)
   const activeLibraryId = useUI((s) => s.tabs.find((t) => t.id === s.activeTabId)?.libraryId ?? null)
-  const current = transfer ?? (progress != null && progress.libraryId === activeLibraryId ? progress : null)
-  const label = transfer != null ? '正在移动素材' : '正在加载素材'
+  const current = purge ?? transfer ?? (progress != null && progress.libraryId === activeLibraryId ? progress : null)
   const active = current != null && current.total > 0
   const [mounted, setMounted] = useState(active)
   const [shown, setShown] = useState(false)
@@ -44,6 +44,9 @@ export function ThumbProgress(): React.JSX.Element | null {
 
   if (!mounted || !last || last.total <= 0) return null
 
+  const purgeLabel = 'label' in last && typeof last.label === 'string' ? last.label : null
+  const isPurge = purgeLabel != null
+  const label = purgeLabel ?? (transfer != null ? '正在移动素材' : '正在加载素材')
   const pct = Math.max(0, Math.min(100, Math.round((last.done / last.total) * 100)))
   return (
     <div
@@ -60,7 +63,7 @@ export function ThumbProgress(): React.JSX.Element | null {
       <div
         className="tp-track"
         role="progressbar"
-        aria-label={transfer != null ? '跨库移动进度' : '素材加载进度'}
+        aria-label={isPurge ? '回收站清理进度' : transfer != null ? '跨库移动进度' : '素材加载进度'}
         aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}

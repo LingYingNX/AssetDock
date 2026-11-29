@@ -4,6 +4,17 @@
     radial-gradient(1000px 520px at 88% -6%,rgba(64,156,255,.12),transparent 62%),
     radial-gradient(820px 520px at -4% 112%,rgba(140,220,255,.10),transparent 62%),
     rgba(235,245,255,.32)}
+:root[data-theme="frosted"] .content{
+  background:rgba(255,255,255,.52);
+}
+:root[data-theme="acrylic"] .content{
+  background:
+    radial-gradient(920px 520px at 86% -4%,rgba(56,189,248,.08),transparent 60%),
+    radial-gradient(820px 520px at 12% 106%,rgba(129,140,248,.07),transparent 62%),
+    rgba(8,12,20,.28);
+}
+:root[data-theme="acrylic"] .content::after{opacity:.38}
+:root[data-theme="frosted"] .content::after{opacity:0}
 .content::after{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;opacity:.22;mix-blend-mode:soft-light;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
 .content>*{position:relative;z-index:1}
@@ -50,9 +61,9 @@
    按窗宽算出的宽度装不下,右侧按钮会被顶出条外叠到检查器上(实测溢出 41px)。
    所以搜索框 flex-shrink:1:空间不够先收缩自己(min-width 120px 触底),
    触底后才轮到按钮往左挤;挤不下即 1024px 窗口最小宽度,那是设计边界。 */
-.searchbox{position:relative;display:block;flex:0 1 auto;min-width:72px;width:382px;height:var(--fc-h);
+.searchbox{position:relative;display:block;flex:1 1 382px;min-width:72px;height:var(--fc-h);
   --nb-bg:rgba(0,0,15,.3);--nb-border:#2a2a3a;--nb-fg:#fff}
-:root:not([data-theme="dark"]) .searchbox{--nb-bg:var(--bg2);--nb-border:var(--ctl-line);--nb-fg:var(--t1)}
+:root:not([data-theme="dark"]):not([data-theme="acrylic"]) .searchbox{--nb-bg:var(--bg2);--nb-border:var(--ctl-line);--nb-fg:var(--t1)}
 .searchbox .input{width:100%;height:100%;padding:0 .96em;border:max(1px,.16em) solid var(--nb-border);background:var(--nb-bg);color:var(--nb-fg);outline:none;border-radius:var(--fc-radius);transition:border-color var(--dur-press) var(--ease-out),box-shadow var(--dur-press) var(--ease-out)}
 .searchbox .input:focus{border-width:var(--fc-border);border-color:#b56aff;box-shadow:0 4px 14px rgba(181,106,255,.22)}
 .nebula-particle{position:absolute;width:6px;height:6px;border-radius:50%;pointer-events:none;opacity:0;top:50%;left:10px;filter:blur(.8px);mix-blend-mode:screen;transition:opacity .3s ease}
@@ -63,7 +74,7 @@
   100%{transform:translate(calc(var(--x) * 140px),calc(var(--y) * 35px)) scale(1.1);opacity:0;background:#6df2ff}
 }
 /* 浅色主题里 screen 混合是白上叠白,粒子会彻底看不见;换 multiply 才显色。 */
-:root:not([data-theme="dark"]) .nebula-particle{mix-blend-mode:multiply;filter:blur(1px)}
+:root:not([data-theme="dark"]):not([data-theme="acrylic"]) .nebula-particle{mix-blend-mode:multiply;filter:blur(1px)}
 @media (prefers-reduced-motion:reduce){.searchbox .input:focus ~ .nebula-particle{animation:none}}
 /* 控件系统:高度、水平内边距、图文间距、描边和圆角都从字号换算(em),
    字号变了整只控件一起变;描边用内阴影绘制,状态切换不改变盒模型。
@@ -105,6 +116,36 @@
   transition:background-color var(--dur-hover) var(--ease-out),border-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out),opacity var(--dur-press) var(--ease-out)}
 .filterbar .tb-btn:hover{border-color:var(--ctl-line-hover);color:var(--t1)}
 .filterbar .tb-btn.on{border-color:var(--acc);box-shadow:inset 0 0 calc(var(--fc-border-active) - var(--fc-border)) var(--acc);color:var(--acc2)}
+:root[data-theme="frosted"] .filterbar .btn,
+:root[data-theme="frosted"] .cbtn,
+:root[data-theme="frosted"] .filterbar .tb-btn,
+:root[data-theme="frosted"] .searchbox .input{
+  background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(250,251,253,.78));
+  box-shadow:0 1px 2px rgba(0,0,0,.05),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(255,255,255,.45);
+}
+:root[data-theme="frosted"] .filterbar .btn:hover,
+:root[data-theme="frosted"] .cbtn:hover,
+:root[data-theme="frosted"] .filterbar .tb-btn:hover{
+  background:linear-gradient(180deg,#fff,rgba(252,252,253,.90));
+}
+:root[data-theme="acrylic"] .filterbar .btn,
+:root[data-theme="acrylic"] .cbtn,
+:root[data-theme="acrylic"] .filterbar .tb-btn{
+  background:rgba(255,255,255,.07);
+  box-shadow:0 2px 10px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.16);
+}
+:root[data-theme="acrylic"] .filterbar .btn:hover,
+:root[data-theme="acrylic"] .cbtn:hover,
+:root[data-theme="acrylic"] .filterbar .tb-btn:hover{
+  background:rgba(255,255,255,.14);
+}
+:root[data-theme="acrylic"] .searchbox{
+  --nb-bg:rgba(8,12,20,.50);
+  --nb-border:rgba(255,255,255,.18);
+}
+:root[data-theme="acrylic"] .searchbox .input{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14);
+}
 /* 右端(视图·缩放·面板按钮)留在条内:窄窗不折行,而是让搜索框先收、滑块次之、
     按钮组往左补齐。收缩顺序:搜索框 120px 触底 → 滑块 96px 下限 → 按钮组
     flex:none 永不变形。全装不下时筛选条 overflow:hidden 只裁被挤出条外的部分
@@ -120,13 +161,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;heigh
 input[type=range]:hover::-webkit-slider-thumb{background:var(--acc2)}
 .vr{width:1px;height:1.28em;background:var(--line2)}
 .fresult{display:inline-flex;align-items:baseline;gap:4px;flex:0 0 auto;white-space:nowrap;font-size:var(--fs-cap);line-height:1;color:var(--t2);font-variant-numeric:tabular-nums}
-.fresult-label,.fresult-count{flex:none}
-.fresult-label{display:inline-block;min-width:4em}
-/* 5.5ch 容纳当前 15,169;跨到 7 位数量时自然扩槽,不裁数字。 */
-.fresult-count{display:inline-block;min-width:5.5ch;font-family:var(--font-mono);font-size:calc(var(--fs-body) - .5px);font-weight:600;color:var(--t1);font-variant-numeric:tabular-nums;text-align:right}
-.fresult-unit{flex:none}
-/* 4.9em 实测只有 61.25px,容不下最长的 "1023.9 MB"(62.67px);5.2em 才是真正固定槽。 */
-.fresult-size{flex:none;width:5.2em;font-family:var(--font-mono);font-size:calc(var(--fs-body) - .5px);font-weight:600;color:var(--t1);font-variant-numeric:tabular-nums}
+/* 搜索框 flex:1 撑满剩余宽度，右端按钮贴边，统计项随实际文本收紧不留定宽空槽 */
+.fresult-label,.fresult-count,.fresult-unit,.fresult-size{flex:none}
+.fresult-count,.fresult-size{font-family:var(--font-mono);font-size:calc(var(--fs-body) - .5px);font-weight:600;color:var(--t1);font-variant-numeric:tabular-nums}
 /* 旧响应式 clamp(1600px 起线性收窄)已删:收缩改由 flex-shrink 按实际可用空间进行,
    不再依赖窗口宽(基准 100vw 在检查器打开时是错的)。 */
 @container (max-width:760px){
@@ -156,6 +193,22 @@ input[type=range]:hover::-webkit-slider-thumb{background:var(--acc2)}
 .empty .ic{width:34px;height:34px;opacity:.5}
 .empty .btn-clear{height:var(--h-sm);padding:0 12px;border-radius:var(--r-md);background:var(--bg2);border:1px solid var(--line);font-size:var(--fs-body);color:var(--t2)}
 .empty .btn-clear:hover{border-color:var(--acc-line);color:var(--acc2)}
+:root[data-theme="frosted"] .empty .btn-clear{
+  background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(250,251,253,.78));
+  backdrop-filter:blur(18px) saturate(1.5);
+  border-color:rgba(255,255,255,.90);
+  color:var(--t1);
+  box-shadow:0 1px 2px rgba(0,0,0,.05),0 8px 20px -10px rgba(0,0,0,.16),inset 0 1px 0 #fff;
+}
+:root[data-theme="frosted"] .empty .btn-clear:hover{background:linear-gradient(180deg,#fff,rgba(252,252,253,.92));border-color:var(--acc-line);color:var(--acc2)}
+:root[data-theme="acrylic"] .empty .btn-clear{
+  background:rgba(255,255,255,.09);
+  backdrop-filter:blur(16px) saturate(1.6);
+  border-color:rgba(255,255,255,.18);
+  color:var(--t1);
+  box-shadow:0 6px 18px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.20);
+}
+:root[data-theme="acrylic"] .empty .btn-clear:hover{background:rgba(56,189,248,.16);border-color:var(--acc-line);color:var(--acc2)}
 
 /* 空态入场:插画轻微浮入,避免内容凭空出现 */
 @keyframes empty-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}

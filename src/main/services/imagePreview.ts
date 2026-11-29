@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import type { AssetFormat } from '../../shared/formats'
 import { collectOrphanFingerprintFiles, fileExists } from './cacheFiles'
 import { decodeThumbnailSource } from './thumbnailDecoder'
+import { sharpTask } from './sharpInput'
 
 const active = new Map<string, Promise<string>>()
 const PREVIEW_MAX_EDGE = 2400
@@ -34,11 +35,11 @@ export function ensureImagePreview(
     await mkdir(imagePreviewDir(libPath), { recursive: true })
     const temp = `${target}.tmp-${process.pid}-${Date.now()}.jpg`
     try {
-      await sharp(source)
+      await sharpTask(() => sharp(source)
         .rotate()
         .resize(PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE, { fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 90, mozjpeg: true })
-        .toFile(temp)
+        .toFile(temp))
       await rename(temp, target)
     } finally {
       await rm(temp, { force: true }).catch(() => undefined)

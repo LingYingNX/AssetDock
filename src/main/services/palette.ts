@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads'
 import type { Database } from 'better-sqlite3'
 import type { PaletteColor } from '../../shared/types'
+import { isSharpLoadable, sharpTask } from './sharpInput'
 
 /**
  * k-means 调色板提取,inline worker(主进程 worker_threads,不卡 UI)。
@@ -93,12 +94,13 @@ export function extractPalette(raw: Buffer, width: number, height: number): Prom
 /** 从库内原文件取 64px RGB raw 后提取(缩略图缓存已移除,直接解码原图);解码失败静默降级为空 */
 export async function extractPaletteFromImage(absPath: string): Promise<PaletteColor[]> {
   try {
+    if (!(await isSharpLoadable(absPath))) return []
     const sharp = (await import('sharp')).default
-    const { data, info } = await sharp(absPath)
+    const { data, info } = await sharpTask(() => sharp(absPath)
       .resize(64, 64, { fit: 'inside' })
       .removeAlpha()
       .raw()
-      .toBuffer({ resolveWithObject: true })
+      .toBuffer({ resolveWithObject: true }))
     return await extractPalette(data, info.width, info.height)
   } catch {
     return []

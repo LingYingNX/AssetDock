@@ -1,7 +1,7 @@
 /* ============================ 骨架 ============================ */
 /* 两行:标题栏 + 其余。原来第二行是 50px 的工具栏,它已整行删除——左列只剩两个导航箭头,
    搜索框又搬进了筛选条,那一行两半都是空的。 */
-.app{display:grid;grid-template-rows:var(--h-title) 1fr;height:100vh;min-width:0}
+.app{display:grid;grid-template-rows:var(--h-title) 1fr;height:100vh;min-width:0;position:relative;z-index:0}
 
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .skip-link{position:fixed;z-index:200;top:8px;left:8px;padding:8px 12px;border:1px solid var(--acc);border-radius:var(--r-xs);background:var(--bg0);color:var(--t1);font-size:var(--fs-sub);transform:translateY(-160%)}
@@ -15,6 +15,8 @@
 .titlebar{display:flex;align-items:center;gap:18px;height:var(--h-title);padding:0 0 0 28px;border-bottom:0;
   background:linear-gradient(180deg,var(--tb-1),var(--tb-2));box-shadow:0 4px 16px rgba(0,50,100,.08);
   -webkit-app-region:drag}
+:root[data-theme="frosted"] .titlebar,
+:root[data-theme="acrylic"] .titlebar{backdrop-filter:blur(24px) saturate(1.6)}
 .titlebar button{-webkit-app-region:no-drag}
 .titlebar .lib-tabs{-webkit-app-region:drag}
 .titlebar .lib-tabs button{-webkit-app-region:no-drag}
@@ -34,10 +36,14 @@
    与偏好设置标题同级,不再是一个孤立的大值。 */
 .lib-tabs{display:flex;align-items:center;gap:6px;align-self:stretch;height:100%;padding:0;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
 .lib-tabs::-webkit-scrollbar{display:none}
-.lib-tab{display:flex;flex:none;align-items:center;justify-content:center;gap:8px;height:100%;padding:0 14px;border-radius:var(--r-xs);font-size:var(--fs-title);font-weight:500;color:var(--t2);letter-spacing:.3px;white-space:nowrap;background:transparent;border:1px solid transparent;
+.lib-tabs.sorting .lib-tab:not(.dragging){opacity:.55}
+.lib-tab{display:flex;flex:none;align-items:center;justify-content:center;gap:8px;height:100%;padding:0 14px;border-radius:var(--r-xs);font-size:var(--fs-title);font-weight:500;color:var(--t2);letter-spacing:.3px;white-space:nowrap;background:transparent;border:1px solid transparent;cursor:grab;user-select:none;
   transition:background-color var(--dur-hover) var(--ease-out),color var(--dur-hover) var(--ease-out),opacity var(--dur-press) var(--ease-out)}
 .lib-tab:hover{background:var(--bg3);color:var(--t1)}
+.lib-tab:active{cursor:grabbing}
+.lib-tab-ghost{position:fixed;left:0;top:0;z-index:300;pointer-events:none;transform-origin:left center;background-color:var(--bg0);background-image:linear-gradient(180deg,var(--tb-1),var(--tb-2));border-color:var(--line2);color:var(--t1);font-weight:600;box-shadow:0 16px 32px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.18),inset 0 1px 0 var(--card-edge);will-change:transform}
 .lib-tab.on{background:var(--field-bg);border-color:var(--line2);color:var(--t1);font-weight:600;box-shadow:inset 0 1px 0 var(--card-edge)}
+.lib-tab.dragging{color:transparent;background:transparent;border-style:dashed;border-color:var(--line2);box-shadow:none;opacity:.55}
 .tb-spacer{flex:1}
 .tb-btn{width:32px;height:var(--h-sm);border-radius:var(--r-s);display:grid;place-items:center;color:var(--t2)}
 .tb-btn:hover{background:var(--bg3);color:var(--t1)}
@@ -111,4 +117,5 @@
 .app-toast.show{opacity:1;transform:none}
 .app-toast .ic{width:var(--ic-sm);height:var(--ic-sm);flex:none;color:var(--acc2)}
 .app-toast.warn .ic{color:#B4232C}
-:root[data-theme="dark"] .app-toast.warn .ic{color:#FF9AA2}
+:root[data-theme="dark"] .app-toast.warn .ic,
+:root[data-theme="acrylic"] .app-toast.warn .ic{color:#FF9AA2}

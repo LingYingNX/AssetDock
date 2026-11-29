@@ -48,6 +48,143 @@
 }
 :root[data-theme="dark"] .glass-card{backdrop-filter:blur(18px) saturate(1.3) brightness(.92)}
 
+/* 毛玻璃主题:液态玻璃 —— 顶缘镜面高光 + 厚边透光,不依赖背景图 */
+:root[data-theme="frosted"] .glass-titlebar{
+  background:
+    radial-gradient(120% 180% at 16% -70%,rgba(255,255,255,1),rgba(255,255,255,0) 62%),
+    linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.44));
+  border-bottom:1px solid rgba(60,60,67,.10);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,1),inset 0 -1px 0 rgba(255,255,255,.40),0 1px 0 rgba(60,60,67,.04);
+}
+:root[data-theme="frosted"] .glass-filterbar{
+  background:
+    radial-gradient(140% 220% at 10% -90%,rgba(255,255,255,.96),rgba(255,255,255,0) 60%),
+    linear-gradient(180deg,rgba(255,255,255,.54),rgba(255,255,255,.40));
+  border-bottom:1px solid rgba(60,60,67,.08);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.35),0 1px 0 rgba(60,60,67,.04);
+}
+:root[data-theme="frosted"] .glass-panel{
+  background:
+    radial-gradient(120% 130% at 18% -40%,rgba(255,255,255,.98),rgba(255,255,255,0) 62%),
+    linear-gradient(150deg,rgba(255,255,255,.88),rgba(248,249,252,.74));
+  backdrop-filter:blur(36px) saturate(1.55);
+  border-color:rgba(255,255,255,.85);
+  box-shadow:0 18px 44px rgba(0,0,0,.14),0 2px 8px rgba(0,0,0,.05),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(255,255,255,.45);
+}
+:root[data-theme="frosted"] .glass-sidebar{
+  background:
+    radial-gradient(130% 52% at 0% -14%,rgba(255,255,255,.98),rgba(255,255,255,0) 60%),
+    radial-gradient(120% 40% at 100% 112%,rgba(255,255,255,.55),rgba(255,255,255,0) 62%),
+    linear-gradient(170deg,rgba(255,255,255,.66),rgba(255,255,255,.50) 52%,rgba(255,255,255,.58));
+  border-color:rgba(255,255,255,.88);
+  box-shadow:inset -1px 0 0 rgba(255,255,255,.65),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(60,60,67,.04),inset 0 0 28px rgba(255,255,255,.28),12px 0 34px rgba(0,0,0,.07);
+}
+:root[data-theme="frosted"] .glass-inspector{
+  background:
+    radial-gradient(130% 52% at 100% -14%,rgba(255,255,255,.98),rgba(255,255,255,0) 60%),
+    radial-gradient(120% 40% at 0% 112%,rgba(255,255,255,.55),rgba(255,255,255,0) 62%),
+    linear-gradient(190deg,rgba(255,255,255,.66),rgba(255,255,255,.50) 52%,rgba(255,255,255,.58));
+  border-color:rgba(255,255,255,.88);
+  box-shadow:inset 1px 0 0 rgba(255,255,255,.65),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(60,60,67,.04),inset 0 0 28px rgba(255,255,255,.28),-12px 0 34px rgba(0,0,0,.07);
+}
+
+/* 毛玻璃只保留一张整窗液态玻璃:各面板让出底色,由 backdrop 采样桌面。 */
+:root[data-theme="frosted"] .glass-titlebar,
+:root[data-theme="frosted"] .glass-sidebar,
+:root[data-theme="frosted"] .glass-inspector,
+:root[data-theme="frosted"] .content{
+  background:transparent;
+  backdrop-filter:none;
+  box-shadow:none;
+}
+/* 整窗液态玻璃:liquid-glass-react 的卡片直接包住 App,桌面壁纸在卡片后面。 */
+.glass-root{position:fixed;inset:0;overflow:hidden;border-radius:var(--r-window)}
+:root[data-theme="frosted"] .glass-root{inset:6px;border-radius:6px}
+:root[data-theme="frosted"] .glass-root{background:radial-gradient(circle at 22% 24%,rgba(255,158,200,.55) 0 18%,transparent 52%),radial-gradient(circle at 78% 70%,rgba(143,157,255,.45) 0 16%,transparent 50%),linear-gradient(135deg,#f8eee6 0%,#e8efff 55%,#f3e9ff 100%)}
+.app-glass{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;transform:none!important;transition:none!important}
+.app-glass>.glass{display:flex!important;align-items:stretch!important;gap:0!important;width:100%!important;height:100%!important;padding:0!important;border-radius:var(--r-window)!important;background:transparent!important;box-shadow:none!important;overflow:hidden!important}
+.app-glass .glass__warp{position:absolute;inset:0}
+.app-glass>.glass>div:last-child{width:100%!important;height:100%!important;font:inherit!important;text-shadow:none!important;color:inherit!important}
+.glass-root .app{height:100%}
+.glass-root>div:not(.app-glass){display:none}
+.glass-root>span{display:none}
+:root:not([data-theme="frosted"]) .app-glass .glass__warp{display:none}
+:root[data-theme="frosted"] .glass-root>span{display:block;position:absolute!important;inset:0!important;top:0!important;left:0!important;width:100%!important;height:100%!important;transform:none!important;border-radius:6px!important;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.66),inset 0 0 18px rgba(255,255,255,.28),inset 0 1px 0 rgba(255,255,255,.92)!important}
+:root[data-theme="frosted"] .app-glass>.glass::after{content:"";position:absolute;inset:0;background:rgba(255,255,255,.52);pointer-events:none}
+
+:root[data-theme="frosted"] .glass-menu{
+  background:
+    radial-gradient(120% 140% at 16% -40%,rgba(255,255,255,1),rgba(255,255,255,0) 60%),
+    linear-gradient(150deg,rgba(255,255,255,.88),rgba(255,255,255,.74));
+  backdrop-filter:blur(40px) saturate(1.6);
+  border-color:rgba(255,255,255,.92);
+  box-shadow:0 18px 44px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.06),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(255,255,255,.45);
+}
+:root[data-theme="frosted"] .glass-preferences{
+  background:
+    radial-gradient(120% 100% at 18% -30%,rgba(255,255,255,1),rgba(255,255,255,0) 60%),
+    linear-gradient(160deg,rgba(255,255,255,.90),rgba(255,255,255,.84));
+  backdrop-filter:blur(48px) saturate(1.55);
+  border-color:rgba(255,255,255,.92);
+  box-shadow:0 30px 80px rgba(0,0,0,.20),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(255,255,255,.5);
+}
+:root[data-theme="frosted"] .glass-card{
+  background:
+    radial-gradient(120% 100% at 12% -30%,rgba(255,255,255,.98),rgba(255,255,255,0) 58%),
+    linear-gradient(135deg,rgba(255,255,255,.78),rgba(255,255,255,.58));
+  backdrop-filter:blur(22px) saturate(1.5);
+  border-color:rgba(255,255,255,.90);
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 26px -12px rgba(0,0,0,.14),inset 0 1px 0 #fff;
+}
+
+/* 亚克力主题:高模糊 + 微粒噪点 + 锐利亮边 */
+:root[data-theme="acrylic"]{
+  --acrylic-noise:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.075'/%3E%3C/svg%3E");
+}
+:root[data-theme="acrylic"] .glass-titlebar{
+  background:var(--acrylic-noise),linear-gradient(180deg,rgba(28,38,56,.68),rgba(16,22,34,.54));
+  backdrop-filter:blur(32px) saturate(1.85);
+  border-bottom:1px solid rgba(255,255,255,.15);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 6px 24px rgba(0,0,0,.45);
+}
+:root[data-theme="acrylic"] .glass-filterbar{
+  background:var(--acrylic-noise),linear-gradient(180deg,rgba(24,32,48,.56),rgba(15,20,31,.42));
+  backdrop-filter:blur(28px) saturate(1.8);
+  border-bottom:1px solid rgba(255,255,255,.14);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16);
+}
+:root[data-theme="acrylic"] .glass-panel,
+:root[data-theme="acrylic"] .glass-sidebar,
+:root[data-theme="acrylic"] .glass-inspector{
+  background:var(--acrylic-noise),linear-gradient(170deg,rgba(26,35,52,.56) 0%,rgba(14,19,30,.46) 60%,rgba(20,27,42,.52) 100%);
+  backdrop-filter:blur(38px) saturate(1.9) brightness(.96);
+  border-color:rgba(255,255,255,.16);
+  box-shadow:var(--shadow-panel),inset 0 1px 0 rgba(255,255,255,.18),inset 0 -1px 0 rgba(255,255,255,.05);
+}
+:root[data-theme="acrylic"] .glass-sidebar{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset -1px 0 0 rgba(255,255,255,.08),6px 0 28px rgba(0,0,0,.45);
+}
+:root[data-theme="acrylic"] .glass-inspector{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 1px 0 0 rgba(255,255,255,.08),-6px 0 28px rgba(0,0,0,.45);
+}
+:root[data-theme="acrylic"] .glass-menu{
+  background:var(--acrylic-noise),linear-gradient(145deg,rgba(24,32,48,.84),rgba(15,20,32,.78));
+  backdrop-filter:blur(30px) saturate(1.75);
+  border-color:rgba(255,255,255,.18);
+  box-shadow:0 16px 42px rgba(0,0,0,.62),inset 0 1px 0 rgba(255,255,255,.20);
+}
+:root[data-theme="acrylic"] .glass-preferences{
+  background:var(--acrylic-noise),linear-gradient(145deg,rgba(24,32,48,.87) 0%,rgba(15,21,33,.83) 60%,rgba(20,28,42,.85) 100%);
+  backdrop-filter:blur(38px) saturate(1.85);
+  border-color:rgba(255,255,255,.22);
+  box-shadow:0 28px 72px rgba(0,0,0,.72),inset 0 1px 0 rgba(255,255,255,.26),inset 0 -1px 0 rgba(255,255,255,.06);
+}
+:root[data-theme="acrylic"] .glass-card{
+  background:var(--acrylic-noise),linear-gradient(135deg,rgba(30,40,58,.58),rgba(18,24,36,.48));
+  backdrop-filter:blur(22px) saturate(1.65) brightness(.96);
+  box-shadow:0 8px 24px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.20);
+}
+
 /* 主题切换:渐变不可插值(实测 background-image 切换后第一帧即跳到终值,零中间帧),
    所以 applyTheme 改走 View Transition —— 浏览器前后各抓一张整窗快照做交叉淡入。
    但快照层是方形的:实测 ::view-transition 的 border-radius 为 0px、clip-path 为 none,

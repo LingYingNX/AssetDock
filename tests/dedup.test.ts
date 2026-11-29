@@ -3,10 +3,13 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
+import { openMemoryLibDb } from '../src/main/services/libraryDb'
+import { upsertScanned } from '../src/main/services/store'
 import {
   colorSignature,
   dHashColor,
   dHashHex,
+  dedupScanRows,
   groupSimilar,
   hammingDistance,
   normalizeFolder,
@@ -14,6 +17,16 @@ import {
   splitStoredHash,
   type DedupKeyed
 } from '../src/main/services/dedup'
+
+const scanEntry = (relPath: string) => ({
+  relPath,
+  name: relPath.split('/').pop() ?? relPath,
+  type: 'image' as const,
+  format: 'JPG',
+  sizeBytes: 1,
+  mtimeMs: 1,
+  fingerprint: relPath
+})
 
 function keyed(id: number, hash: string, width = 100, height = 100, sizeBytes = 1000, format = 'JPG', color = '00000000000000000000'): DedupKeyed {
   return {
@@ -88,6 +101,25 @@ describe('groupSimilar', () => {
       keyed(2, allZero)
     ], 'loose')
     expect(groups).toHaveLength(0)
+  })
+})
+
+describe('dedupScanRows', () => {
+  it('excludes trashed and missing assets and honors the folder scope', () => {
+    const db = openMemoryLibDb()
+    const [liveA, trashed, missing, liveOther] = upsertScanned(db, 1, [
+      scanEntry('图/a.jpg'),
+      scanEntry('图/b.jpg'),
+      scanEntry('图/c.jpg'),
+      scanEntry('其他/d.jpg')
+    ])
+    db.prepare('UPDATE assets SET deleted_at = ? WHERE id = ?').run('2026-11-29T00:00:00.000Z', trashed.assetId)
+    db.prepare('UPDATE assets SET missing = 1 WHERE id = ?').run(missing.assetId)
+
+    expect(new Set(dedupScanRows(db, 1, '').map((row) => row.relPath)))
+      .toEqual(new Set([liveA.relPath, liveOther.relPath]))
+    expect(dedupScanRows(db, 1, '图').map((row) => row.relPath)).toEqual([liveA.relPath])
+    db.close()
   })
 })
 

@@ -1,4 +1,5 @@
 .recovery{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:32px;background:var(--bg0)}
+.boot-stage{display:grid;place-items:center;min-height:0;padding:32px}
 .recovery-card{width:min(560px,100%);max-height:calc(100vh - 64px);overflow:auto;padding:20px 20px 16px;border-radius:var(--r-card);border:1px solid var(--card-line);background:var(--card-bg);box-shadow:var(--card-shadow)}
 .recovery-head{display:flex;align-items:flex-start;gap:12px}
 .recovery-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:8px;background:var(--acc-soft);color:var(--acc2)}

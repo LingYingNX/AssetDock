@@ -15,6 +15,47 @@ export async function realPathWithinRoot(root: string, target: string): Promise<
   return realRoot && realTarget && isPathWithinRoot(realRoot, realTarget) ? realTarget : null
 }
 
+const REMOVE_FILE_BATCH = 32
+
+async function removeUnderRealRoot(realRoot: string, target: string): Promise<boolean> {
+  const real = await fsp.realpath(target).catch(() => null)
+  if (!real) return (await fsp.lstat(target).catch(() => null)) == null
+  if (!isPathWithinRoot(realRoot, real)) return false
+  /* 删目录项本身而不是 realpath:库内符号链接指向另一个库内文件时,不能把目标文件删掉 */
+  return fsp.unlink(target).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code === 'ENOENT'
+  )
+}
+
+/**
+ * 批量删除库内文件:根路径只解析一次,按 32 个一批并发。
+ * 回收站可能有上万条,逐条 realpath 根目录再串行 unlink 会把清空拖到几十秒。
+ */
+export async function removeFilesWithinRoot(
+  root: string,
+  targets: readonly string[],
+  onProgress?: (done: number) => void
+): Promise<boolean[]> {
+  const results = new Array<boolean>(targets.length).fill(false)
+  const realRoot = await fsp.realpath(root).catch(() => null)
+  if (!realRoot) return results
+  for (let i = 0; i < targets.length; i += REMOVE_FILE_BATCH) {
+    const end = Math.min(i + REMOVE_FILE_BATCH, targets.length)
+    await Promise.all(targets.slice(i, end).map(async (target, offset) => {
+      results[i + offset] = await removeUnderRealRoot(realRoot, target)
+    }))
+    onProgress?.(end)
+  }
+  return results
+}
+
+/** 删除库内文件:越界或目录返回 false,文件已不存在视为成功 */
+export async function removeFileWithinRoot(root: string, target: string): Promise<boolean> {
+  const [removed] = await removeFilesWithinRoot(root, [target])
+  return removed === true
+}
+
 /** 注册表中的库行 */
 export function registryLib(id: number): LibraryRow | undefined {
   return getDb().prepare('SELECT id, name, path FROM libraries WHERE id = ?').get(id) as LibraryRow | undefined

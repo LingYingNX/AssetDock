@@ -9,8 +9,9 @@
    经典脚本(无 defer/async)在解析时阻塞渲染,首个绘制帧之前必然已执行,
    与原内联脚本的时序保证完全一致。改这里的键名必须同步改 theme.ts。 */
 try {
-  if (localStorage.getItem('mediahub.theme') === 'dark') {
-    document.documentElement.setAttribute('data-theme', 'dark')
+  var theme = localStorage.getItem('mediahub.theme')
+  if (theme === 'dark' || theme === 'frosted' || theme === 'acrylic') {
+    document.documentElement.setAttribute('data-theme', theme)
   }
 } catch (e) {
   /* 存储不可用时按浅色启动 */

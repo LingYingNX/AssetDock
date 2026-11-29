@@ -5,7 +5,7 @@ import {
   addTag, removeTag, applyMovedAssets, deleteFolderTree, renameAssetFolder, renameFolderOrders, renameFolderStyles,
   pruneFolderStyles,
   listFolderOrders, replaceFolderOrders, listFolderStyles, setFolderStyles, listAssetPage, updateAsset, getLibrary, sanitizeAssetPatch,
-  upsertScanned, addPurgedPaths, getAppState, type AssetPatch
+  upsertScanned, addPurgedPaths, getAppState, trashAssets, type AssetPatch
 } from '../services/store'
 import { ensureLibraryStorage, hasLibDb } from '../services/libraryDb'
 import {
@@ -23,7 +23,7 @@ import { absPathFor, libRootOf, releaseScope, scopeFor, win, type Scope } from '
 import { queueThumbWarmup } from './thumbs'
 import { attachRootWatcher, watchManager, withoutRootWatcher } from './watch'
 import { formatSpec, needsVideoTranscode } from '../../shared/formats'
-import { realPathWithinRoot } from '../services/libResolve'
+import { realPathWithinRoot, removeFilesWithinRoot } from '../services/libResolve'
 import { ensureTranscodedVideo } from '../services/transcode'
 import { ensureBlendPreview } from '../services/externalPreview'
 import { ensureImagePreview } from '../services/imagePreview'
@@ -34,6 +34,7 @@ import { importDroppedFiles } from '../services/fileImport'
 import { ensureDocumentPreview, removeDocumentPreviewIfUnused } from '../services/documentPreview'
 import { transferAssets, transferFolderTree } from '../services/assetTransfer'
 import { cacheFolderList, cachedFolderList, invalidateFolderList } from './folderListCache'
+import { runtimeLog, errorCode } from '../services/runtimeLog'
 import type { AssetListPage } from '../../shared/types'
 
 function folderParent(path: string): string {
@@ -67,6 +68,75 @@ async function pruneEmptiedFolders(s: Scope, libraryId: number, relPaths: readon
   return removed
 }
 
+interface TrashRow {
+  id: number
+  fingerprint: string
+  rel_path: string
+  type: string
+}
+
+const PURGE_PROGRESS_STEP = 64
+const PURGE_PROGRESS_INTERVAL_MS = 150
+
+function purgeProgressReporter(libraryId: number, total: number, label: string): (done: number) => void {
+  let last = -1
+  let lastAt = 0
+  return (done) => {
+    const now = Date.now()
+    if (done !== 0 && done !== total && done - last < PURGE_PROGRESS_STEP && now - lastAt < PURGE_PROGRESS_INTERVAL_MS) return
+    last = done
+    lastAt = now
+    send('assets:purge-progress', { libraryId, done, total, label })
+  }
+}
+
+/**
+ * 彻底删除回收站记录:先删磁盘原文件,删不掉的保留记录供重试。
+ * 若先清库再删文件,删文件失败就会留下扫描可见、界面却看不到的孤儿文件。
+ */
+async function purgeTrashRows(
+  s: Scope,
+  libraryId: number,
+  rows: TrashRow[],
+  label: string
+): Promise<{ ok: boolean; purged: number; failed: number }> {
+  const startedAt = Date.now()
+  const report = purgeProgressReporter(libraryId, rows.length, label)
+  report(0)
+  const removed = await removeFilesWithinRoot(
+    s.libPath,
+    rows.map((row) => absPathFor(s, row.rel_path)),
+    (done) => report(done)
+  )
+  const deleted = rows.filter((_row, index) => removed[index])
+  report(rows.length)
+  if (rows.length > 0) {
+    send('assets:purge-progress', { libraryId, done: rows.length, total: rows.length, label: '正在清理缓存' })
+  }
+  const CHUNK = 500
+  let purged = 0
+  for (let i = 0; i < deleted.length; i += CHUNK) {
+    const ids = deleted.slice(i, i + CHUNK).map((row) => row.id)
+    const placeholders = ids.map(() => '?').join(',')
+    purged += s.db
+      .prepare(`DELETE FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL AND id IN (${placeholders})`)
+      .run(libraryId, ...ids).changes
+  }
+  addPurgedPaths(s.db, libraryId, deleted.map((row) => row.rel_path))
+  await removeThumbsIfUnused(s.libPath, s.db, libraryId, deleted.map((row) => row.fingerprint))
+  /* 只有文档才有预览目录;图片/视频也逐行 rm 等于给每次清空加几千次无意义系统调用 */
+  const documentFingerprints = deleted.filter((row) => row.type === 'document').map((row) => row.fingerprint)
+  const PREVIEW_BATCH = 16
+  for (let i = 0; i < documentFingerprints.length; i += PREVIEW_BATCH) {
+    await Promise.all(documentFingerprints.slice(i, i + PREVIEW_BATCH).map((fingerprint) =>
+      removeDocumentPreviewIfUnused(s.libPath, s.db, libraryId, fingerprint).catch(() => undefined)
+    ))
+  }
+  const failed = rows.length - deleted.length
+  runtimeLog('assets-purge-done', { libraryId, rows: rows.length, purged, failed, ms: Date.now() - startedAt })
+  return { ok: failed === 0, purged, failed }
+}
+
 /**
  * 跨库传输的进度外报(源库归属)。
  *
@@ -74,12 +144,16 @@ async function pruneEmptiedFolders(s: Scope, libraryId: number, relPaths: readon
  * 进度条要有起点和收尾。渲染层只在操作进行中显示,结束后由操作方清空。
  */
 const TRANSFER_PROGRESS_STEP = 25
+const TRANSFER_PROGRESS_INTERVAL_MS = 1000
 
 function transferProgressReporter(libraryId: number): (done: number, total: number) => void {
   let lastSent = 0
+  let lastSentAt = 0
   return (done, total) => {
-    if (done !== 0 && done !== total && done - lastSent < TRANSFER_PROGRESS_STEP) return
+    const now = Date.now()
+    if (done !== 0 && done !== total && done - lastSent < TRANSFER_PROGRESS_STEP && now - lastSentAt < TRANSFER_PROGRESS_INTERVAL_MS) return
     lastSent = done
+    lastSentAt = now
     send('transfer:progress', { libraryId, done, total })
   }
 }
@@ -374,6 +448,7 @@ export function registerAssetsIpc(): void {
             withoutRootWatcher(targetLibraryId, to.libPath, run)
           )
     } catch (error) {
+      runtimeLog('folder-transfer-ipc-error', { sourceLibraryId, targetLibraryId, code: errorCode(error) })
       return { error: error instanceof Error ? error.message : '移动文件夹失败' }
     } finally {
       releaseScope(from)
@@ -398,6 +473,9 @@ export function registerAssetsIpc(): void {
         assets: rows,
         ...(batch.next ? { next: batch.next } : {})
       }
+    } catch (error) {
+      runtimeLog('asset-list-error', { libraryId, code: errorCode(error) })
+      return { error: error instanceof Error ? error.message : '素材列表读取失败' }
     } finally {
       releaseScope(s)
     }
@@ -426,6 +504,46 @@ export function registerAssetsIpc(): void {
       // 单素材编辑(评分/收藏/备注/回收站)走增量:渲染层只合并这一行
       send('assets:changed', { libraryId, assetIds: [id] })
       return { ok: true }
+    } catch (error) {
+      runtimeLog('asset-update-error', { libraryId, id, code: errorCode(error) })
+      throw error
+    } finally {
+      releaseScope(s)
+    }
+  })
+
+  /* 去重清理和多选删除共用:一次 IPC、一个事务,避免几千个并发写库把主进程拖崩 */
+  ipcMain.handle('assets:trash', async (_e, libraryId: number, ids: number[]) => {
+    const s = scopeFor(libraryId)
+    const requested = Array.isArray(ids) ? ids.length : 0
+    if (!s) return { trashed: 0, failed: requested }
+    const list = Array.isArray(ids) ? ids : []
+    try {
+      let result: ReturnType<typeof trashAssets>
+      try {
+        result = trashAssets(s.db, libraryId, list, new Date().toISOString(), (done, total) => {
+          send('assets:trash-progress', { done, total })
+        })
+      } catch (error) {
+        runtimeLog('assets-trash-error', { libraryId, code: errorCode(error) })
+        return { trashed: 0, failed: requested }
+      }
+      try {
+        if (result.fingerprints.length > 0) {
+          await removeThumbsIfUnused(s.libPath, s.db, libraryId, result.fingerprints)
+          const PREVIEW_BATCH = 32
+          for (let i = 0; i < result.documentFingerprints.length; i += PREVIEW_BATCH) {
+            await Promise.all(result.documentFingerprints.slice(i, i + PREVIEW_BATCH).map((fingerprint) =>
+              removeDocumentPreviewIfUnused(s.libPath, s.db, libraryId, fingerprint).catch(() => undefined)
+            ))
+          }
+        }
+      } catch (error) {
+        /* 缓存清理失败不回滚库状态:下次对账还能再清 */
+        runtimeLog('assets-trash-cache-error', { libraryId, code: errorCode(error) })
+      }
+      send('assets:changed', { libraryId })
+      return { trashed: result.trashed, failed: result.failed }
     } finally {
       releaseScope(s)
     }
@@ -872,6 +990,7 @@ export function registerAssetsIpc(): void {
           )
       return gated
     } catch (error) {
+      runtimeLog('asset-transfer-ipc-error', { sourceLibraryId, targetLibraryId, code: errorCode(error) })
       return { error: error instanceof Error ? error.message : '传输素材失败' }
     } finally {
       releaseScope(from)
@@ -960,49 +1079,36 @@ export function registerAssetsIpc(): void {
 
   ipcMain.handle('assets:emptyTrash', async (_e, libraryId: number) => {
     const s = scopeFor(libraryId)
-    if (!s) return { ok: false }
+    if (!s) return { ok: false, purged: 0, failed: 0 }
     try {
-      const targets = s.db.prepare('SELECT fingerprint, rel_path FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL').all(libraryId) as { fingerprint: string; rel_path: string }[]
-      const purged = s.db.prepare('DELETE FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL').run(libraryId).changes
-      addPurgedPaths(s.db, libraryId, targets.map((row) => row.rel_path))
-      // 原图记录被清除时同步删除缩略图与清单条目
-      await removeThumbsIfUnused(s.libPath, s.db, libraryId, targets.map((r) => r.fingerprint))
-      for (const row of targets) await removeDocumentPreviewIfUnused(s.libPath, s.db, libraryId, row.fingerprint)
-      return { ok: true, purged }
+      const rows = s.db
+        .prepare('SELECT id, fingerprint, rel_path, type FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL')
+        .all(libraryId) as TrashRow[]
+      return await purgeTrashRows(s, libraryId, rows, '正在清空回收站')
     } finally {
       releaseScope(s)
     }
   })
 
-  /* 单条/批量彻底删除回收站记录:数据库行与缩略图一并清除,不动原图文件 */
+  /* 单条/批量彻底删除回收站记录:磁盘原文件、数据库行与缩略图一并清除 */
   ipcMain.handle('assets:purge', async (_e, libraryId: number, ids: number[]) => {
     const s = scopeFor(libraryId)
-    if (!s) return { ok: false, purged: 0 }
+    if (!s) return { ok: false, purged: 0, failed: 0 }
     try {
-      if (!Array.isArray(ids) || ids.length === 0) return { ok: true, purged: 0 }
+      if (!Array.isArray(ids) || ids.length === 0) return { ok: true, purged: 0, failed: 0 }
       const clean = ids.filter((id) => Number.isInteger(id))
-      if (clean.length === 0) return { ok: true, purged: 0 }
+      if (clean.length === 0) return { ok: true, purged: 0, failed: 0 }
       // S3-5:分批 500,规避 SQLite 变量数上限(999/32766 视版本)
       const CHUNK = 500
-      let purged = 0
-      const doomed: { fingerprint: string }[] = []
-      const purgedPaths: string[] = []
+      const rows: TrashRow[] = []
       for (let i = 0; i < clean.length; i += CHUNK) {
         const batch = clean.slice(i, i + CHUNK)
         const placeholders = batch.map(() => '?').join(',')
-        const targets = s.db
-          .prepare(`SELECT fingerprint, rel_path FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL AND id IN (${placeholders})`)
-          .all(libraryId, ...batch) as { fingerprint: string; rel_path: string }[]
-        doomed.push(...targets)
-        purgedPaths.push(...targets.map((row) => row.rel_path))
-        purged += s.db
-          .prepare(`DELETE FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL AND id IN (${placeholders})`)
-          .run(libraryId, ...batch).changes
+        rows.push(...(s.db
+          .prepare(`SELECT id, fingerprint, rel_path, type FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL AND id IN (${placeholders})`)
+          .all(libraryId, ...batch) as TrashRow[]))
       }
-      addPurgedPaths(s.db, libraryId, purgedPaths)
-      await removeThumbsIfUnused(s.libPath, s.db, libraryId, doomed.map((r) => r.fingerprint))
-      for (const row of doomed) await removeDocumentPreviewIfUnused(s.libPath, s.db, libraryId, row.fingerprint)
-      return { ok: true, purged }
+      return await purgeTrashRows(s, libraryId, rows, '正在彻底删除')
     } finally {
       releaseScope(s)
     }

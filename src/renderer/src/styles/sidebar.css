@@ -80,6 +80,14 @@ html[data-sidebar-resizing="true"] .layout{transition:none}
 /* 选中 = 淡染底:导航项与文件夹行共用同一套高亮,不画左侧竖条 */
 .nav-item.on{background:var(--acc-tint);color:var(--t1);font-weight:600}
 .nav-item.on .ic{color:var(--acc2)}
+:root[data-theme="frosted"] .nav-item.on:not(.folder-row){
+  background:linear-gradient(180deg,rgba(0,122,255,.18),rgba(0,122,255,.11));
+  box-shadow:inset 0 0 0 1px rgba(0,122,255,.22),inset 0 1px 0 rgba(255,255,255,.55),0 1px 2px rgba(0,122,255,.10);
+}
+:root[data-theme="acrylic"] .nav-item.on:not(.folder-row){
+  background:linear-gradient(135deg,rgba(56,189,248,.24),rgba(56,189,248,.09));
+  box-shadow:inset 0 0 0 1px rgba(56,189,248,.38),inset 0 1px 0 rgba(255,255,255,.22),0 4px 14px rgba(0,0,0,.32);
+}
 .nav-item .ic{width:var(--ic-md);height:var(--ic-md);color:var(--t3)}
 /* 「全部素材」图标是实心路径:关掉 .ic 的描边,改为跟随导航项颜色填充 */
 .nav-item .nav-all-mark{fill:currentColor;stroke:none}
@@ -100,7 +108,7 @@ html[data-sidebar-resizing="true"] .layout{transition:none}
 .folder-row:not(.on):hover,.folder-row:not(.on):focus-within{color:var(--t1)}
 .folder-row:not(.on):hover .folder-main>.ic,.folder-row:not(.on):focus-within .folder-main>.ic{color:var(--t1)}
 .folder-row,.folder-edit{gap:0}
-.folder-row[draggable="true"]{cursor:grab}
+.folder-row[draggable="true"]{cursor:default}
 .folder-row[draggable="true"]:active{cursor:grabbing}
 /* 高亮从文件夹图标左侧 2px 开始:左侧缩进与导引线保持无底色,树形线不会被色块切断。
    左缘 = 行缩进 + 箭头槽 - 2px,略压住图标左缘;右缘仍到行尾。 */
@@ -115,6 +123,8 @@ html[data-sidebar-resizing="true"] .layout{transition:none}
 .nav-item.folder-row.sel::before,
 .nav-item.folder-row.sel:hover::before,
 .nav-item.folder-row.sel:focus-within::before{background:var(--acc-tint)}
+:root[data-theme="frosted"] .nav-item.folder-row.on::before,
+:root[data-theme="frosted"] .nav-item.folder-row.sel::before{box-shadow:inset 0 0 0 1px rgba(0,122,255,.16),inset 0 1px 0 rgba(255,255,255,.45)}
 /* 文件夹树导引线:竖线锚在父级展开箭头的字形中心(缩进 + (深度-1) * 步进 + 6px),
    自父级中线下方起,中间项一直画到子树底部交给下一个同级,末项只收在自己行中线。
    横向折角只出现在自己的行上,孙级行拿不到祖级的折角。
@@ -149,8 +159,8 @@ html[data-sidebar-resizing="true"] .layout{transition:none}
    层级步进同为 16px,让子级箭头与父级文件夹图标同轴,整棵树不再逐层右漂。 */
 .folder-toggle,.folder-arrow-spacer{flex:none;height:var(--folder-row-h)}
 .folder-toggle,.folder-arrow-spacer{width:var(--folder-arrow-slot)}
-/* 命中区左右各外扩 4px,但净占位仍是 16px;负外边距避免箭头推走文件夹图标。 */
-.folder-toggle{width:calc(var(--folder-arrow-slot) + 8px);margin:0 -4px;display:grid;place-items:center;border:0;border-radius:var(--r-xs);background:none;color:var(--t3);cursor:pointer;transition:color var(--dur-hover) var(--ease-out),opacity var(--dur-press) var(--ease-out)}
+/* 扩大箭头点击区域但保持行布局不变;拖拽仅从文件夹主体开始。 */
+.folder-toggle{position:relative;z-index:3;width:calc(var(--folder-arrow-slot) + 12px);margin:0 -6px;display:grid;place-items:center;border:0;border-radius:var(--r-xs);background:none;color:var(--t3);cursor:pointer;transition:color var(--dur-hover) var(--ease-out),opacity var(--dur-press) var(--ease-out)}
 .folder-toggle:hover{background:none;color:var(--t1)}
 /* 展开箭头比同排图标大 20%、描边粗 15%;只改这只箭头,不放大整行图标。 */
 .folder-toggle .ic{width:19.2px;height:19.2px;stroke-width:1.955;transform:translateX(-2px);transition:transform var(--dur-press) var(--ease-out)}

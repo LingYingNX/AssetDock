@@ -11,9 +11,9 @@ import {
 } from '../src/renderer/src/data/colw'
 
 describe('缩略图列宽刻度', () => {
-  it('列宽下限固定为 170px', () => {
-    expect(COLW_MIN).toBe(170)
-    expect(sliderToColw(0)).toBe(170)
+  it('列宽下限固定为 133px', () => {
+    expect(COLW_MIN).toBe(133)
+    expect(sliderToColw(0)).toBe(133)
   })
 
   it('两端与默认值都能来回换算', () => {

@@ -77,6 +77,8 @@ const api = {
       ipcRenderer.invoke('assets:rows', libraryId, ids),
     update: (libraryId: number, id: number, patch: Record<string, unknown>): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('assets:update', libraryId, id, patch),
+    trash: (libraryId: number, ids: number[]): Promise<{ trashed: number; failed: number }> =>
+      ipcRenderer.invoke('assets:trash', libraryId, ids),
     preparePreview: (libraryId: number, id: number, options?: { force?: boolean }): Promise<
       | { kind: 'native' }
       | { kind: 'video'; url: string }
@@ -104,8 +106,8 @@ const api = {
       ipcRenderer.invoke('assets:addTag', libraryId, id, name),
     removeTag: (libraryId: number, id: number, name: string): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('assets:removeTag', libraryId, id, name),
-    emptyTrash: (libraryId: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('assets:emptyTrash', libraryId),
-    purge: (libraryId: number, ids: number[]): Promise<{ ok: boolean; purged: number }> => ipcRenderer.invoke('assets:purge', libraryId, ids),
+    emptyTrash: (libraryId: number): Promise<{ ok: boolean; purged: number; failed: number }> => ipcRenderer.invoke('assets:emptyTrash', libraryId),
+    purge: (libraryId: number, ids: number[]): Promise<{ ok: boolean; purged: number; failed: number }> => ipcRenderer.invoke('assets:purge', libraryId, ids),
     readText: (libraryId: number, id: number): Promise<{ text: string; sizeBytes: number } | { error: string }> => ipcRenderer.invoke('assets:readText', libraryId, id),
     writeText: (libraryId: number, id: number, text: string): Promise<{ ok: true; fingerprint: string; sizeBytes: number } | { error: string }> => ipcRenderer.invoke('assets:writeText', libraryId, id, text),
     readShell: (libraryId: number, id: number): Promise<{ text: string | null; exists: boolean; sizeBytes?: number } | { error: string }> => ipcRenderer.invoke('assets:readShell', libraryId, id),

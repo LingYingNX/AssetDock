@@ -32,7 +32,6 @@ export default function App(): React.JSX.Element {
    * 这里原本是 `const s = useUI()` —— 无选择器订阅整个 store，于是缩略图进度每推进
    * 一格、选中集每次变化，整棵组件树都要重渲染一次。动作一律用 `useUI.getState()` 现取。
    */
-  const colw = useUI((s) => s.colw)
   const sideWidth = useUI((s) => s.sideWidth)
   const inspHidden = useUI((s) => s.inspHidden)
   const mode = useUI((s) => s.mode)
@@ -80,7 +79,6 @@ export default function App(): React.JSX.Element {
         useUI.setState({ tabs, activeTabId: active?.id ?? '' })
         if (restoredTabCount !== openIds.length) useUI.getState().persistTabs()
         if (active?.libraryId != null) {
-          void window.windowApi.library.open(active.libraryId)
           useUI.getState().reloadActiveLibrary()
         } else {
           useUI.setState({ assets: [], folderPaths: [], physicalFolderPaths: [], folderEditPath: null, mode: 'empty' })
@@ -153,15 +151,30 @@ export default function App(): React.JSX.Element {
       /* 到 100% 就撤:主进程还要写库/预热,那几百毫秒不该继续顶着进度条 */
       transferBatch.push(d.total > 0 && d.done < d.total ? d : null)
     })
+    /* 清空回收站/彻底删除由用户触发,主进程按批删文件;进度保留到 IPC 返回再撤 */
+    const purgeBatch = createFrameBatcher<{ libraryId: number; done: number; total: number; label: string } | null>(
+      (_pending, next) => next,
+      (d) => {
+        /* IPC 返回后迟到的进度不能把已撤下的条重新挂回来 */
+        if (d != null && useUI.getState().purgeProgress == null) return
+        useUI.getState().setPurgeProgress(d)
+      }
+    )
+    const un6 = window.windowApi.on('assets:purge-progress', (p) => {
+      if (useUI.getState().purgeProgress == null) return
+      purgeBatch.push(p.total > 0 ? p : null)
+    })
     return () => {
       un1()
       un2()
       un3()
       un4()
       un5()
+      un6()
       deltaBatch.cancel()
       progressBatch.cancel()
       transferBatch.cancel()
+      purgeBatch.cancel()
     }
   }, [])
 
@@ -295,10 +308,16 @@ export default function App(): React.JSX.Element {
     return () => window.removeEventListener('wheel', onWheel)
   }, [])
 
-  /* 列宽令牌同步 */
+  /* 列宽只写 CSS 变量,不进整壳渲染:否则滑块每动一格,侧栏/检查器/灯箱全部重渲染 */
   useEffect(() => {
-    document.documentElement.style.setProperty('--colw', `${colw}px`)
-  }, [colw])
+    const apply = (width: number): void => {
+      document.documentElement.style.setProperty('--colw', `${width}px`)
+    }
+    apply(useUI.getState().colw)
+    return useUI.subscribe((state, prev) => {
+      if (state.colw !== prev.colw) apply(state.colw)
+    })
+  }, [])
 
   /* 有未保存的 CSS 改动时,关窗口先拦一下 */
   useEffect(() => {
@@ -317,8 +336,12 @@ export default function App(): React.JSX.Element {
 
   if (!ready) {
     return (
-      <div className="recovery">
-        <section className="recovery-card recovery-splash" role="status">正在检查资源库…</section>
+      <div className="app">
+        <SvgDefs />
+        <Titlebar />
+        <div className="boot-stage">
+          <section className="recovery-card recovery-splash" role="status">正在检查资源库…</section>
+        </div>
       </div>
     )
   }

@@ -11,7 +11,10 @@ import { rememberPickedPath, validateLibraryCreatePath, type PickedPathMap } fro
 import { configuredToolPath, probeTool } from '../services/externalTools'
 import { EXT_WHITELIST } from '../services/ignore'
 import { win, libRootOf } from './context'
-import { reconcileWhenOpened, scanLibraryContents, migrationFailures, attachRootWatcher, watchManager } from './watch'
+import {
+  prepareLibrary, reconcileWhenOpened, scanLibraryContents, migrationFailures,
+  attachRootWatcher, startLibraryMaintenance, watchManager
+} from './watch'
 
 const pickedLibraryPaths: PickedPathMap = new Map()
 
@@ -58,7 +61,11 @@ export function registerLibraryIpc(): void {
 
   ipcMain.handle('library:open', (_e, libraryId: number) => {
     if (!libRootOf(libraryId)) return { ok: false }
+    // 迁移必须在首屏 folders/assets 之前完成;IPC 按发送顺序处理,渲染层无需额外等一轮。
+    prepareLibrary(libraryId)
     reconcileWhenOpened(libraryId)
+    // 先让打开的库把列表读完;监听/对账晚 5 秒再跑,避免切库瞬间和分页抢磁盘。
+    startLibraryMaintenance(libraryId, 5000)
     return { ok: true }
   })
 

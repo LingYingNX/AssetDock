@@ -165,6 +165,67 @@ export function updateAsset(d: Database, libraryId: number, id: number, patch: A
   return d.prepare(`UPDATE assets SET ${sets} WHERE id = ? AND library_id = ?`).run(...vals, id, libraryId).changes > 0
 }
 
+export interface TrashAssetsResult {
+  trashed: number
+  failed: number
+  fingerprints: string[]
+  documentFingerprints: string[]
+}
+
+/**
+ * 批量移入库内回收站:一次查行、一个事务写库。返回仍存活的指纹供调用方清缓存;
+ * 已经删除过的行按成功计,避免用户重试时把已完成的条目报成失败。
+ */
+export function trashAssets(
+  d: Database,
+  libraryId: number,
+  ids: number[],
+  deletedAt: string,
+  onProgress?: (done: number, total: number) => void
+): TrashAssetsResult {
+  const unique = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))]
+  if (unique.length === 0) return { trashed: 0, failed: 0, fingerprints: [], documentFingerprints: [] }
+  type Row = { id: number; fingerprint: string; type: string; deleted_at: string | null }
+  const rows: Row[] = []
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500)
+    rows.push(...d
+      .prepare(`SELECT id, fingerprint, type, deleted_at FROM assets WHERE library_id = ? AND id IN (${chunk.map(() => '?').join(',')})`)
+      .all(libraryId, ...chunk) as Row[])
+  }
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const update = d.prepare('UPDATE assets SET deleted_at = ? WHERE id = ? AND library_id = ? AND deleted_at IS NULL')
+  let trashed = 0
+  const fingerprints: string[] = []
+  const documentFingerprints: string[] = []
+  d.transaction(() => {
+    for (let i = 0; i < unique.length; i += 256) {
+      for (const id of unique.slice(i, i + 256)) {
+        const row = byId.get(id)
+        if (!row) continue
+        if (row.deleted_at != null) {
+          trashed++
+          continue
+        }
+        if (update.run(deletedAt, id, libraryId).changes > 0) {
+          trashed++
+          if (row.fingerprint) fingerprints.push(row.fingerprint)
+          if (row.fingerprint && row.type === 'document') documentFingerprints.push(row.fingerprint)
+        }
+      }
+      try {
+        onProgress?.(Math.min(i + 256, unique.length), unique.length)
+      } catch { /* 进度发送失败不影响写库 */ }
+    }
+  })()
+  return {
+    trashed,
+    failed: unique.length - trashed,
+    fingerprints: [...new Set(fingerprints)],
+    documentFingerprints: [...new Set(documentFingerprints)]
+  }
+}
+
 export function setAssetMissing(d: Database, libraryId: number, relPath: string, missing: boolean): boolean {
   const r = d
     .prepare('UPDATE assets SET missing = ? WHERE library_id = ? AND rel_path = ?')
@@ -523,7 +584,13 @@ export const APP_STATE_KEYS: Readonly<Record<string, (value: string) => boolean>
   preferences: (v) => v.length <= 64 * 1024,
   windowBounds: (v) => v.length <= 4096,
   activeTabLibrary: (v) => v === '' || /^\d+$/.test(v),
-  viewerExposure: (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 10 }
+  viewerExposure: (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 10 },
+  'dedup-rule': (v) => v === 'strict' || v === 'balanced' || v === 'loose',
+  'dedup-view': (v) => v === 'grid' || v === 'list',
+  'dedup-card-width': (v) => {
+    const n = Number(v)
+    return Number.isInteger(n) && n >= 150 && n <= 320
+  }
 }
 
 export function getAppState(d: Database, key: string): string | null {

@@ -4,10 +4,8 @@ import type { ScanEntry, ScanUpsertResult } from '../services/store'
 import { probeVideo } from '../services/videoMeta'
 import { refreshPalettes } from '../services/palette'
 import {
-  setAssetMissing, getAppState, updateAsset, upsertScanned
+  setAssetMissing, getAppState, getLibrary, getOpenTabs, updateAsset, upsertScanned
 } from '../services/store'
-import { listFolderOrders } from '../services/store'
-import { listLibraryFolders, orderLibraryFolders } from '../services/folders'
 import { adoptLibraryRows, hasLibDb, migrateLibrary } from '../services/libraryDb'
 import { collectOrphanThumbs, pruneMissingThumbs } from '../services/thumbs'
 import { collectOrphanDocumentPreviews } from '../services/documentPreview'
@@ -20,7 +18,8 @@ import { send } from '../events'
 import { getDb } from '../services/db'
 import { absPathFor, libRootOf, releaseScope, scopeFor } from './context'
 import { queuePaletteRefresh, queueThumbWarmup } from './thumbs'
-import { cacheFolderList, invalidateFolderList } from './folderListCache'
+import { invalidateFolderList } from './folderListCache'
+import { errorCode, runtimeLog } from '../services/runtimeLog'
 
 /* ---------- WatchManager:watcher 生命周期显式收敛(S1-1) ---------- */
 
@@ -76,8 +75,9 @@ export async function withoutRootWatcher<T>(libraryId: number, root: string, run
 /** 启动/迁移失败清单,渲染层经 library:takeMigrationFailures 取走;S3-8 环形缓冲 100 条防无界增长 */
 const MIGRATION_FAILURES_MAX = 100
 export const migrationFailures: string[] = []
-function recordMigrationFailure(name: string): void {
-  migrationFailures.push(name)
+function recordMigrationFailure(name: string, error?: unknown): void {
+  runtimeLog('library-migration-failed', { name, code: errorCode(error) })
+  if (!migrationFailures.includes(name)) migrationFailures.push(name)
   if (migrationFailures.length > MIGRATION_FAILURES_MAX) migrationFailures.splice(0, migrationFailures.length - MIGRATION_FAILURES_MAX)
 }
 
@@ -180,8 +180,8 @@ function autoSyncEnabled(): boolean {
 const reconciledLibraries = new Set<number>()
 /** 让首屏 folders/assets 请求先落地:对账要全库 stat,抢在前面会让侧边栏空白好几秒 */
 const RECONCILE_DELAY_MS = 15000
-/** 首屏目录树读盘优先:chokidar 首轮遍历会占满 libuv 线程池,推迟到目录树返回之后再挂 */
-const WATCHER_ATTACH_DELAY_MS = 5000
+/** 首屏列表和缩略图优先:chokidar 首轮遍历/缓存对账会占满磁盘,等交互稳定后再挂 */
+const WATCHER_ATTACH_DELAY_MS = 10000
 const THUMB_WARMUP_DELAY_MS = 15000
 
 /** 启动对账：静默重扫资源库根目录，幂等更新新增与缺失素材。 */
@@ -289,8 +289,91 @@ async function enrichMissingPalette(libraryId: number): Promise<void> {
 }
 
 /**
- * 应用启动入口:逐库迁移 → 一次性数据修正 → watcher/预热/补齐。
- * library:migrate 类的启动副作用全部收敛在这里,scopeFor 已退化为纯查表(S1-2)。
+ * 库首次被打开时的存储准备:旧库迁移 + 携带副本的 library_id 重挂。
+ * 保持同步,让紧随其后的 folders/assets IPC 在同一主进程事件循环里看到已迁移的库。
+ */
+const preparedLibraries = new Set<number>()
+
+export function prepareLibrary(libraryId: number): boolean {
+  const lib = getLibrary(getDb(), libraryId)
+  if (!lib || !existsSync(lib.path)) return false
+  if (preparedLibraries.has(libraryId)) return hasLibDb(lib.path)
+  try {
+    migrateLibrary(getDb(), lib)
+    if (!hasLibDb(lib.path)) return false
+    adoptLibraryRows(lib)
+    preparedLibraries.add(libraryId)
+    return true
+  } catch (error) {
+    recordMigrationFailure(lib.name, error)
+    return false
+  }
+}
+
+const STARTUP_AT = Date.now()
+const maintenanceStarted = new Set<number>()
+const maintenanceTimers = new Map<number, NodeJS.Timeout>()
+
+function runLibraryMaintenance(libraryId: number): void {
+  const lib = getLibrary(getDb(), libraryId)
+  if (!lib || !existsSync(lib.path)) return
+  runtimeLog('library-maintenance-start', { libraryId })
+  attachRootWatcher(libraryId, lib.path)
+  // 缩略图对账:剔除清单里的失效条目、清理不再被引用的残留文件(含旧尺寸)
+  void (async () => {
+    const s = scopeFor(libraryId)
+    if (!s) return
+    try {
+      await pruneMissingThumbs(s.libPath).catch(() => undefined)
+      const live = new Set(
+        (s.db.prepare('SELECT fingerprint FROM assets WHERE library_id = ? AND deleted_at IS NULL').all(libraryId) as { fingerprint: string }[])
+          .map((row) => row.fingerprint)
+      )
+      await collectOrphanThumbs(s.libPath, live).catch(() => undefined)
+      await collectOrphanDocumentPreviews(s.libPath, live).catch(() => undefined)
+      await collectOrphanAiPreviews(s.libPath, live).catch(() => undefined)
+      await collectOrphanImagePreviews(s.libPath, live).catch(() => undefined)
+      await collectOrphanTranscodes(s.libPath, live).catch(() => undefined)
+      await migrateLegacySources(s.db, libraryId, s.libPath)
+    } catch (error) {
+      recordMigrationFailure(lib.name, error)
+    } finally {
+      releaseScope(s)
+    }
+  })()
+  void enrichMissingMeta(libraryId)
+  const warmup = setTimeout(() => queueThumbWarmup(libraryId), THUMB_WARMUP_DELAY_MS)
+  warmup.unref?.()
+  void enrichMissingPalette(libraryId)
+}
+
+/**
+ * 只给真正打开的库挂 watcher/预热。应用启动后的前 5 秒统一让给首屏读盘;
+ * 其它库等用户第一次切过去时再走同一条入口,期间的磁盘变化由 reconcile 补齐。
+ */
+export function startLibraryMaintenance(libraryId: number, delayMs = 0): void {
+  if (maintenanceStarted.has(libraryId) || maintenanceTimers.has(libraryId)) return
+  const lib = getLibrary(getDb(), libraryId)
+  if (!lib || !existsSync(lib.path)) return
+  const wait = Math.max(0, delayMs, WATCHER_ATTACH_DELAY_MS - (Date.now() - STARTUP_AT))
+  const run = (): void => {
+    maintenanceTimers.delete(libraryId)
+    if (maintenanceStarted.has(libraryId)) return
+    maintenanceStarted.add(libraryId)
+    runLibraryMaintenance(libraryId)
+  }
+  if (wait <= 0) {
+    run()
+    return
+  }
+  const timer = setTimeout(run, wait)
+  timer.unref?.()
+  maintenanceTimers.set(libraryId, timer)
+}
+
+/**
+ * 启动入口只做两件事:迁移所有库(便携库契约),给当前激活库排后台维护。
+ * 窗口已先创建,这里的迁移不再挡住首帧。
  */
 export async function attachWatchersFor(libraries: { id: number; path: string; name: string }[]): Promise<void> {
   const global = getDb()
@@ -301,72 +384,18 @@ export async function attachWatchersFor(libraries: { id: number; path: string; n
     if (!existsSync(l.path)) continue
     try {
       migrateLibrary(global, l)
-    } catch {
+    } catch (error) {
+      runtimeLog('library-migrate-failed', { libraryId: l.id, code: errorCode(error) })
       failed.push(l.name) // 回退全局库继续使用
     }
+    // 一次只迁移一个库,给首屏 IPC 留出回包机会;窗口已经显示,不能一条长任务压住事件循环。
+    await new Promise<void>((resolve) => setImmediate(resolve))
   }
   migrationFailures.push(...failed.slice(0, Math.max(0, MIGRATION_FAILURES_MAX - migrationFailures.length)))
-  // 首屏的 folders:list 通常比窗口就绪早不了多久,这里先把目录树读好放进缓存,
-  // 渲染层第一次要树时直接命中,不必再等一次全盘遍历。
-  void (async () => {
-    for (const l of libraries) {
-      const s = scopeFor(l.id)
-      if (!s) continue
-      try {
-        const physical = await listLibraryFolders(s.libPath)
-        cacheFolderList(l.id, orderLibraryFolders(physical, listFolderOrders(s.db, l.id)))
-      } catch {
-        /* 读失败留给 folders:list 自己报错 */
-      } finally {
-        releaseScope(s)
-      }
-    }
-  })()
-  for (const l of libraries) {
-    if (!hasLibDb(l.path)) continue
-    let s: ReturnType<typeof scopeFor> = null
-    try {
-      s = scopeFor(l.id)
-      if (s) {
-        // 携带副本或被移除后重新登记时,把库内 db 的旧 library_id 重挂到当前 id(幂等)。
-        adoptLibraryRows(l)
-        await migrateLegacySources(s.db, l.id, s.libPath)
-      }
-    } catch {
-      recordMigrationFailure(l.name)
-    } finally {
-      if (s) releaseScope(s)
-    }
-  }
-  // chokidar 首次遍历 10 万文件在机械盘上要 17s,和首屏 folders:list 抢磁盘会让目录树空白好几秒。
-  // 先让首屏读盘落地,再挂监听;空档期的变更由 reconcile 全量对账补齐。
-  const timer = setTimeout(() => {
-    for (const l of libraries) {
-      attachRootWatcher(l.id, l.path)
-      // 缩略图对账:剔除清单里的失效条目、清理不再被引用的残留文件(含旧尺寸)
-      void (async () => {
-        const s = scopeFor(l.id)
-        if (!s) return
-        try {
-          await pruneMissingThumbs(s.libPath).catch(() => undefined)
-          const live = new Set(
-            (s.db.prepare('SELECT fingerprint FROM assets WHERE library_id = ? AND deleted_at IS NULL').all(l.id) as { fingerprint: string }[])
-              .map((row) => row.fingerprint)
-          )
-          await collectOrphanThumbs(s.libPath, live).catch(() => undefined)
-          await collectOrphanDocumentPreviews(s.libPath, live).catch(() => undefined)
-          await collectOrphanAiPreviews(s.libPath, live).catch(() => undefined)
-          await collectOrphanImagePreviews(s.libPath, live).catch(() => undefined)
-          await collectOrphanTranscodes(s.libPath, live).catch(() => undefined)
-        } finally {
-          releaseScope(s)
-        }
-      })()
-      void enrichMissingMeta(l.id)
-      const warmup = setTimeout(() => queueThumbWarmup(l.id), THUMB_WARMUP_DELAY_MS)
-      warmup.unref?.()
-      void enrichMissingPalette(l.id)
-    }
-  }, WATCHER_ATTACH_DELAY_MS)
-  timer.unref?.()
+
+  const activeId = Number(getAppState(global, 'activeTabLibrary'))
+  const open = getOpenTabs(global)
+  const active = libraries.find((l) => l.id === activeId)
+    ?? libraries.find((l) => l.id === open[0]?.libraryId)
+  if (active) startLibraryMaintenance(active.id)
 }

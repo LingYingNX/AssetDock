@@ -392,6 +392,7 @@ interface UIState {
   tabs: LibraryTab[]
   activeTabId: string
   openTab: (id: string) => void
+  moveTab: (id: string, toIndex: number) => void
   closeTab: (id: string) => void
   createLibraryTab: (libraryId: number, name: string) => void
   persistTabs: () => void
@@ -405,6 +406,8 @@ interface UIState {
   /** 跨库移动进度(源库归属);用户主动发起,所以不看当前标签页,操作结束由发起方清空 */
   transferProgress: { libraryId: number; done: number; total: number } | null
   setTransferProgress: (p: { libraryId: number; done: number; total: number } | null) => void
+  purgeProgress: { libraryId: number; done: number; total: number; label: string } | null
+  setPurgeProgress: (p: { libraryId: number; done: number; total: number; label: string } | null) => void
   /** 指纹 → 完成序号：懒生成占位必须先有这一跳，浏览器才会换 URL 重取真实图。 */
   thumbRevisions: Record<string, number>
   markThumbReady: (fingerprint: string) => void
@@ -634,6 +637,24 @@ function trimAssetCache(): void {
   }
 }
 
+/** 彻底删除成功后直接从内存摘掉;大库不再为一次清理全量重拉所有分页 */
+function forgetAssets(libraryId: number, ids: ReadonlySet<string>): void {
+  if (ids.size === 0 || !useUI.getState().assets.some((a) => ids.has(a.id))) return
+  useUI.setState((s) => ({
+    assets: s.assets.filter((a) => !ids.has(a.id)),
+    ...withSelection(s.selectedIds.filter((id) => !ids.has(id))),
+    activeId: s.activeId && ids.has(s.activeId) ? null : s.activeId,
+    focusedCardId: s.focusedCardId && ids.has(s.focusedCardId) ? null : s.focusedCardId,
+    selectionAnchorId: s.selectionAnchorId && ids.has(s.selectionAnchorId) ? null : s.selectionAnchorId,
+    renaming: s.renaming && (!s.activeId || !ids.has(s.activeId)),
+    lightboxId: s.lightboxId && ids.has(s.lightboxId) ? null : s.lightboxId,
+    cssDirty: s.lightboxId && ids.has(s.lightboxId) ? false : s.cssDirty,
+    ctxMenu: null
+  }))
+  const cached = assetCache.get(libraryId)
+  if (cached) assetCache.set(libraryId, cached.filter((a) => !ids.has(a.id)))
+}
+
 export const useUI = create<UIState>((set, get) => {
   /** 编辑动作:本地立即生效 + 库模式落库(失败提示) */
   const edit = (id: string, patch: Record<string, unknown>, local: (a: Asset) => Asset): void => {
@@ -797,7 +818,7 @@ export const useUI = create<UIState>((set, get) => {
       const open = get().tabs.find((t) => t.libraryId === libraryId)
       if (open) {
         if (open.id === get().activeTabId) {
-          void window.windowApi.library.open(libraryId)
+          void window.windowApi.library.open(libraryId).catch(() => undefined)
           get().reloadActiveLibrary()
         } else {
           get().openTab(open.id)
@@ -817,10 +838,21 @@ export const useUI = create<UIState>((set, get) => {
       get().persistTabs()
       const t = get().tabs.find((x) => x.id === id)
       if (t?.libraryId != null) {
-        void window.windowApi.library.open(t.libraryId)
         get().reloadActiveLibrary(true)
       }
       else if (!t?.libraryId) set({ assets: [], folderPaths: [], physicalFolderPaths: [], folderEditPath: null, mode: 'empty' })
+    },
+    moveTab: (id, toIndex) => {
+      const { tabs } = get()
+      const from = tabs.findIndex((t) => t.id === id)
+      if (from < 0) return
+      const to = Math.max(0, Math.min(tabs.length - 1, toIndex))
+      if (from === to) return
+      const next = [...tabs]
+      const [tab] = next.splice(from, 1)
+      next.splice(to, 0, tab)
+      set({ tabs: next })
+      get().persistTabs()
     },
     closeTab: (id) => {
       const { tabs, activeTabId } = get()
@@ -844,7 +876,7 @@ export const useUI = create<UIState>((set, get) => {
       }
       const t = rest.find((x) => x.id === nextActive)
       if (t?.libraryId != null) {
-        void window.windowApi.library.open(t.libraryId)
+        void window.windowApi.library.open(t.libraryId).catch(() => undefined)
         get().reloadActiveLibrary(true)
       } else {
         set({ assets: [], folderPaths: [], physicalFolderPaths: [], folderEditPath: null, mode: 'empty' })
@@ -857,13 +889,13 @@ export const useUI = create<UIState>((set, get) => {
       const tab: LibraryTab = { id: `dblib-${libraryId}-${tabSeq}`, name, libraryId }
       set((s) => ({ tabs: [...s.tabs, tab], activeTabId: tab.id, ...clearedAssetView() }))
       get().persistTabs()
-      void window.windowApi.library.open(libraryId)
+      void window.windowApi.library.open(libraryId).catch(() => undefined)
       get().reloadActiveLibrary(true)
     },
     persistTabs: () => {
       const ids = get().tabs.filter((t) => t.libraryId != null).map((t) => t.libraryId as number)
-      void window.windowApi.tabs.save(ids)
-      void window.windowApi.state.set('activeTabLibrary', String(get().tabs.find((t) => t.id === get().activeTabId)?.libraryId ?? ''))
+      void window.windowApi.tabs.save(ids).catch(() => undefined)
+      void window.windowApi.state.set('activeTabLibrary', String(get().tabs.find((t) => t.id === get().activeTabId)?.libraryId ?? '')).catch(() => undefined)
     },
 
     mode: 'empty',
@@ -872,6 +904,8 @@ export const useUI = create<UIState>((set, get) => {
     setThumbProgress: (p) => set({ thumbProgress: p }),
     transferProgress: null,
     setTransferProgress: (p) => set({ transferProgress: p }),
+    purgeProgress: null,
+    setPurgeProgress: (p) => set({ purgeProgress: p }),
     thumbRevisions: {},
     markThumbReady: (fingerprint) => set((s) => ({
       thumbRevisions: {
@@ -963,6 +997,8 @@ export const useUI = create<UIState>((set, get) => {
       bindLibraryView(libraryId)
       const cached = assetCache.get(libraryId)
       const cachedFolders = folderCache.get(libraryId)
+      const alreadyLoaded = get().mode === 'library' && loadedLibraryId === libraryId
+      const progressive = !cached && !alreadyLoaded
       /* 切库瞬间先把树换成目标库的:主进程虽已缓存,一次 IPC 往返也足够让上一个库的目录闪在屏幕上 */
       set(cachedFolders
         ? { folderPaths: cachedFolders, physicalFolderPaths: cachedFolders, folderStyles: folderStyleCache.get(libraryId) ?? {} }
@@ -984,91 +1020,121 @@ export const useUI = create<UIState>((set, get) => {
       /* 已被更新的请求顶替、或用户已切到别的库:这次结果(成功或失败)都不再属于当前界面 */
       const superseded = (): boolean =>
         request !== reloadSeq || get().tabs.find((x) => x.id === get().activeTabId)?.libraryId !== libraryId
+      let firstPageShown = false
+      let loadedPages = 0
+      let renderedPages = 0
       const fail = (): void => {
         if (superseded()) return
-        /* 有缓存就不退回错误态:一次刷新失败不该把可用的列表清空 */
-        if (cached) {
+        /* 已有缓存、已加载或已画出第一页:一次刷新失败不清空可用内容 */
+        if (cached || alreadyLoaded || firstPageShown) {
           /* 标脏:下次切回来要重试,否则缓存会一直挡住重拉 */
           dirtyLibraries.add(libraryId)
-          get().showToast('素材列表刷新失败，继续显示缓存', 'warn')
+          get().showToast(
+            firstPageShown && !cached && !alreadyLoaded ? '素材列表加载失败，已显示部分内容' : '素材列表刷新失败，继续显示当前列表',
+            'warn'
+          )
           return
         }
         set({ assets: [], folderPaths: [], physicalFolderPaths: [], folderEditPath: null, mode: 'error' })
         get().showToast('素材库加载失败，请重试', 'warn')
       }
-      /* 目录树请求先发:assets 全量有几十 MB,主进程同步查询与序列化会占住事件循环,
-         晚发一步的 folders:list 只能等它发完才回包,侧边栏就空着。 */
-      void window.windowApi.folders.list(libraryId).then((folders) => {
-        if (superseded()) return
-        const folderPaths = 'paths' in folders ? folders.paths : []
-        if ('paths' in folders) folderCache.set(libraryId, folderPaths)
-        set((s) => {
-          const activeFolder = s.nav.startsWith('folder:') ? s.nav.slice('folder:'.length) : null
-          const navValid = activeFolder != null && folderPaths.includes(activeFolder)
-          const nav: NavKey = activeFolder != null && !navValid ? 'all' : s.nav
-          let collapsedFolders = s.collapsedFolders
-          /* 这个库第一次打开:没有可比对的折叠记录,按目录结构收起有子级的文件夹 */
-          if ('paths' in folders && !libraryViews.has(libraryId)) {
-            collapsedFolders = defaultCollapsedFolders(folderPaths, navValid ? activeFolder : null)
-            libraryViews.set(libraryId, { nav, collapsedFolders })
-          }
-          return {
-            folderPaths,
-            physicalFolderPaths: folderPaths,
-            folderEditPath: s.folderEditPath && folderPaths.includes(s.folderEditPath) ? s.folderEditPath : null,
-            nav,
-            collapsedFolders,
-            /* 目录已不在盘上时导航回退到「全部素材」,残留的文件夹选中会让两行同时高亮 */
-            folderSelection: nav !== s.nav && s.folderSelection?.libraryId === libraryId ? null : s.folderSelection
-          }
-        })
-        /* 首次打开生成的默认折叠要落盘,否则重启后同一个库又会全展开 */
-        persistUiPrefs()
-      }).catch(() => {
-        if (superseded()) return
-        /* 目录树读失败就不展示上一棵树(可能属于别的库),素材本身照常可用 */
-        set({ folderPaths: [], physicalFolderPaths: [], folderEditPath: null })
-        get().showToast('素材库文件夹加载失败，请重试', 'warn')
-      })
-      /* preload 未更新时该方法可能缺席:HMR 只重载渲染层,不能因为一个样式接口就让整个切库链路抛错 */
-      const stylesApi = window.windowApi.folders.styles
-      const stylesPromise = stylesApi
-        ? stylesApi(libraryId)
-        : Promise.resolve({ styles: [] as { path: string; icon: string; color: string }[] })
-      void stylesPromise.then((r) => {
-        if (superseded() || !('styles' in r)) return
-        const map: Record<string, FolderStyle> = {}
-        for (const style of r.styles) map[style.path] = { icon: style.icon, color: style.color }
-        folderStyleCache.set(libraryId, map)
-        set({ folderStyles: map })
-      }).catch(() => undefined)      /* 切回未变更的库:缓存就是最新,不再拉几十 MB */
-      if (reuseCache && cached && !dirtyLibraries.has(libraryId)) return
-      void (async () => {
-        const pages: Record<string, unknown>[] = []
+      /* library:open 会先完成库内数据库迁移/重挂;IPC 同源同序,后续 folders/assets 天然排在它后面。 */
+      const openRequest = window.windowApi.library?.open?.(libraryId)
+      if (openRequest) void openRequest.catch(() => undefined)
+      const loadAll = async (): Promise<void> => {
+        const pages: Asset[] = []
         let before: { importedAt: string; id: number } | undefined
-        let library: unknown
         for (;;) {
           const r = before
             ? await window.windowApi.assets.list(libraryId, { before })
             : await window.windowApi.assets.list(libraryId)
           if (!('assets' in r) || !Array.isArray(r.assets)) {
-            fail()
-            return
+            throw new Error('素材列表读取失败')
           }
-          library = r.library
-          pages.push(...(r.assets as unknown as Record<string, unknown>[]))
+          pages.push(...(r.assets as unknown as Record<string, unknown>[]).map(rowToAsset))
+          loadedPages++
+          if (superseded()) return
+          /* 冷启动/首次切库:第一页先上屏,后面的页在后台继续追加 */
+          if (progressive && !firstPageShown) {
+            firstPageShown = true
+            renderedPages = loadedPages
+            set({ assets: [...pages], mode: 'library' })
+          } else if (progressive && loadedPages - renderedPages >= 4) {
+            /* 分页很快,按 4 页一批刷新,避免为了显示进度把渲染循环拖慢 */
+            renderedPages = loadedPages
+            set({ assets: [...pages] })
+          }
           if (!r.next) break
           before = r.next
           await new Promise<void>((resolve) => setTimeout(resolve, 0))
         }
-        const r = { library, assets: pages }
         if (superseded()) return
-        const list = r.assets.map(rowToAsset)
-        assetCache.set(libraryId, list)
+        assetCache.set(libraryId, pages)
         dirtyLibraries.delete(libraryId)
         loadedLibraryId = libraryId
-        set({ assets: list, mode: 'library' })
-      })().catch(fail)
+        set({ assets: pages, mode: 'library' })
+      }
+      const refreshFolders = (): void => {
+        /* 目录树让位给首屏素材:assets 第一页先发,侧栏慢一点补上;
+           全库目录遍历不再挡住卡片出现。 */
+        void window.windowApi.folders.list(libraryId).then((folders) => {
+          if (superseded()) return
+          const folderPaths = 'paths' in folders ? folders.paths : []
+          if ('paths' in folders) folderCache.set(libraryId, folderPaths)
+          set((s) => {
+            const activeFolder = s.nav.startsWith('folder:') ? s.nav.slice('folder:'.length) : null
+            const navValid = activeFolder != null && folderPaths.includes(activeFolder)
+            const nav: NavKey = activeFolder != null && !navValid ? 'all' : s.nav
+            let collapsedFolders = s.collapsedFolders
+            /* 这个库第一次打开:没有可比对的折叠记录,按目录结构收起有子级的文件夹 */
+            if ('paths' in folders && !libraryViews.has(libraryId)) {
+              collapsedFolders = defaultCollapsedFolders(folderPaths, navValid ? activeFolder : null)
+              libraryViews.set(libraryId, { nav, collapsedFolders })
+            }
+            return {
+              folderPaths,
+              physicalFolderPaths: folderPaths,
+              folderEditPath: s.folderEditPath && folderPaths.includes(s.folderEditPath) ? s.folderEditPath : null,
+              nav,
+              collapsedFolders,
+              /* 目录已不在盘上时导航回退到「全部素材」,残留的文件夹选中会让两行同时高亮 */
+              folderSelection: nav !== s.nav && s.folderSelection?.libraryId === libraryId ? null : s.folderSelection
+            }
+          })
+          /* 首次打开生成的默认折叠要落盘,否则重启后同一个库又会全展开 */
+          persistUiPrefs()
+        }).catch(() => {
+          if (superseded()) return
+          /* 目录树读失败就不展示上一棵树(可能属于别的库),素材本身照常可用 */
+          set({ folderPaths: [], physicalFolderPaths: [], folderEditPath: null })
+          get().showToast('素材库文件夹加载失败，请重试', 'warn')
+        })
+        /* preload 未更新时该方法可能缺席:HMR 只重载渲染层,不能因为一个样式接口就让整个切库链路抛错 */
+        const stylesApi = window.windowApi.folders.styles
+        const stylesPromise = stylesApi
+          ? stylesApi(libraryId)
+          : Promise.resolve({ styles: [] as { path: string; icon: string; color: string }[] })
+        void stylesPromise.then((r) => {
+          if (superseded() || !('styles' in r)) return
+          const map: Record<string, FolderStyle> = {}
+          for (const style of r.styles) map[style.path] = { icon: style.icon, color: style.color }
+          folderStyleCache.set(libraryId, map)
+          set({ folderStyles: map })
+        }).catch(() => undefined)
+      }
+      /* 切回未变更的库:缓存就是最新,不再拉几十 MB,但目录/样式仍刷新 */
+      if (reuseCache && cached && !dirtyLibraries.has(libraryId)) {
+        refreshFolders()
+        return
+      }
+      const loading = loadAll()
+      refreshFolders()
+      /* 启动时偶发 SQLite WAL/IO 错误:稍等重试一次,不把一次抖动直接变成右下角失败提示 */
+      void loading.catch(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 300))
+        if (superseded()) return
+        loadAll().catch(fail)
+      })
     },
     folderPaths: [],
     physicalFolderPaths: [],
@@ -1671,32 +1737,46 @@ export const useUI = create<UIState>((set, get) => {
         cssDirty: s.lightboxId && deletedIds.has(s.lightboxId) ? false : s.cssDirty,
         ctxMenu: null
       }))
-      const writes = targets
-        .filter((a) => a.dbId != null && a.libraryId != null)
-        .map((a) => window.windowApi.assets.update(a.libraryId as number, a.dbId as number, { deleted_at: now })
-          .then((r) => r?.ok === true)
-          .catch(() => false))
-      void Promise.all(writes).then((results) => {
-        const failed = results.filter((ok) => !ok).length
-        if (failed === 0) return
-        get().showToast(`有 ${failed} 个素材未能移入回收站,请重试`, 'warn')
-        get().reloadActiveLibrary()
-      })
+      const dbTargets = targets.filter((a) => a.dbId != null && a.libraryId != null)
+      const libraryId = dbTargets[0]?.libraryId
+      if (libraryId == null) return
+      void window.windowApi.assets.trash(libraryId, dbTargets.map((a) => a.dbId as number))
+        .then((r) => {
+          if (r.failed === 0) return
+          get().showToast(`有 ${r.failed} 个素材未能移入回收站,请重试`, 'warn')
+          get().reloadActiveLibrary()
+        })
+        .catch(() => {
+          get().showToast('移入回收站失败,请重试', 'warn')
+          get().reloadActiveLibrary()
+        })
     },
       restoreAsset: (id) => edit(id, { deleted_at: null }, (a) => ({ ...a, deletedAt: undefined, previewUrl: a.originalUrl ? thumbUrl(a.originalUrl) : a.previewUrl })),
     emptyTrash: () => {
       const t = get().tabs.find((x) => x.id === get().activeTabId)
       if (t?.libraryId == null) return
-      const count = get().assets.filter((a) => a.deletedAt).length
-      /* 破坏性操作先确认:写清后果与不做的事;取消时一个请求都不发 */
-      if (!window.confirm(`清空回收站会移除 ${count} 条素材的数据库记录与缩略图缓存,不删除磁盘原文件。确定继续吗?`)) return
-      const done = (ok: boolean): void => {
-        if (!ok) get().showToast('清空回收站失败，记录未被清除', 'warn')
-        void get().reloadActiveLibrary()
+      const libraryId = t.libraryId
+      const trashed = get().assets.filter((a) => a.deletedAt)
+      const count = trashed.length
+      if (!window.confirm(`清空回收站会删除 ${count} 条素材的数据库记录、缩略图缓存与磁盘原文件。确定继续吗?`)) return
+      get().setPurgeProgress({ libraryId, done: 0, total: count, label: '正在清空回收站' })
+      const done = (r?: { ok: boolean; failed?: number }): void => {
+        if (r?.failed) {
+          get().showToast(`有 ${r.failed} 条素材的文件未能删除，记录已保留`, 'warn')
+          void get().reloadActiveLibrary()
+          return
+        }
+        if (r?.ok !== true) {
+          get().showToast('清空回收站失败，记录未被清除', 'warn')
+          void get().reloadActiveLibrary()
+          return
+        }
+        forgetAssets(libraryId, new Set(trashed.map((a) => a.id)))
       }
-      void window.windowApi.assets.emptyTrash(t.libraryId)
-        .then((r) => done(r?.ok === true))
-        .catch(() => done(false))
+      void window.windowApi.assets.emptyTrash(libraryId)
+        .then(done)
+        .catch(() => done())
+        .finally(() => get().setPurgeProgress(null))
     },
     purgeAsset: (id) => get().purgeAssets([id]),
     purgeAssets: (ids) => {
@@ -1708,14 +1788,26 @@ export const useUI = create<UIState>((set, get) => {
       )
       const dbIds = targets.map((a) => a.dbId as number)
       if (dbIds.length === 0) return
-      if (!window.confirm(`彻底删除选中的 ${dbIds.length} 条素材会移除数据库记录与缩略图缓存,不删除磁盘原文件。确定继续吗?`)) return
-      const done = (ok: boolean): void => {
-        if (!ok) get().showToast('彻底删除失败，记录未被清除', 'warn')
-        void get().reloadActiveLibrary()
+      const libraryId = t.libraryId
+      const targetIds = new Set(targets.map((a) => a.id))
+      get().setPurgeProgress({ libraryId, done: 0, total: dbIds.length, label: '正在彻底删除' })
+      const done = (r?: { ok: boolean; failed?: number }): void => {
+        if (r?.failed) {
+          get().showToast(`有 ${r.failed} 条素材的文件未能删除，记录已保留`, 'warn')
+          void get().reloadActiveLibrary()
+          return
+        }
+        if (r?.ok !== true) {
+          get().showToast('彻底删除失败，记录未被清除', 'warn')
+          void get().reloadActiveLibrary()
+          return
+        }
+        forgetAssets(libraryId, targetIds)
       }
-      void window.windowApi.assets.purge(t.libraryId, dbIds)
-        .then((r) => done(r?.ok === true))
-        .catch(() => done(false))
+      void window.windowApi.assets.purge(libraryId, dbIds)
+        .then(done)
+        .catch(() => done())
+        .finally(() => get().setPurgeProgress(null))
     },
 
     selectedIds: [],

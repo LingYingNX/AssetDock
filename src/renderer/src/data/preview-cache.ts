@@ -8,7 +8,7 @@
  * 有界:超过上限时整体清空(缓存头已保证字节命中,退化为一次淡入无碍)。
  */
 const decoded = new Set<string>()
-const MAX_ENTRIES = 5000
+const MAX_ENTRIES = 50000
 
 export function isPreviewDecoded(url: string): boolean {
   return url !== '' && decoded.has(url)

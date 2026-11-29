@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openMemoryDb } from '../src/main/services/db'
 import { addTag, assetById, listAssets, upsertScanned } from '../src/main/services/store'
 import { transferAssets, transferFolderTree } from '../src/main/services/assetTransfer'
+import { fingerprint } from '../src/main/services/fingerprint'
 import { THUMB_CACHE_VERSION, THUMB_SIZE } from '../src/shared/thumbnailConfig'
 
 describe('cross-library asset transfer', () => {
@@ -86,6 +87,57 @@ describe('cross-library asset transfer', () => {
     expect(listAssets(targetDb, 2).map((row) => row.rel_path)).toEqual(['inbox/b.jpg'])
   })
 
+  it('moves same-volume files without reading, copying, or changing their fingerprint', async () => {
+    const id = await seed('fast-move.jpg', 'FAST-MOVE')
+    const source = { libraryId: 1, root: sourceRoot, db: sourceDb }
+    const target = { libraryId: 2, root: targetRoot, db: targetDb }
+    await writeFile(join(sourceRoot, 'fast-move.jpg'), 'FAST-MOVE')
+    const st = await stat(join(sourceRoot, 'fast-move.jpg'))
+    sourceDb.prepare('UPDATE assets SET size_bytes = ?, mtime_ms = ?, fingerprint = ? WHERE library_id = ? AND id = ?')
+      .run(st.size, st.mtimeMs, await fingerprint(join(sourceRoot, 'fast-move.jpg'), st.size, st.mtimeMs), 1, id)
+    const original = assetById(sourceDb, 1, id)!
+
+    const result = await transferAssets(source, target, [id], 'inbox', true)
+
+    expect(result.transferred).toBe(1)
+    expect(existsSync(join(sourceRoot, 'fast-move.jpg'))).toBe(false)
+    expect(assetById(targetDb, 2, result.targetIds[0])?.fingerprint).toBe(original.fingerprint)
+    expect(await readFile(join(targetRoot, 'inbox', 'fast-move.jpg'), 'utf8')).toBe('FAST-MOVE')
+  })
+
+  it('same-volume folder move preserves an existing target file', async () => {
+    const id = await seed('conflict.jpg', 'SOURCE')
+    await writeFile(join(targetRoot, 'inbox', 'conflict.jpg'), 'TARGET')
+
+    const result = await transferAssets(
+      { libraryId: 1, root: sourceRoot, db: sourceDb },
+      { libraryId: 2, root: targetRoot, db: targetDb },
+      [id],
+      'inbox',
+      true
+    )
+
+    expect(result.transferred).toBe(1)
+    await expect(readFile(join(targetRoot, 'inbox', 'conflict.jpg'), 'utf8')).resolves.toBe('TARGET')
+    await expect(readFile(join(targetRoot, 'inbox', 'conflict (2).jpg'), 'utf8')).resolves.toBe('SOURCE')
+    expect(existsSync(join(sourceRoot, 'conflict.jpg'))).toBe(false)
+  })
+
+  it('folder transfer does not copy files that are already present at the target path', async () => {
+    await mkdir(join(sourceRoot, 'existing'))
+    await mkdir(join(targetRoot, 'existing'))
+    await writeFile(join(sourceRoot, 'existing', 'a.jpg'), 'SOURCE')
+    await writeFile(join(targetRoot, 'existing', 'a.jpg'), 'TARGET')
+    await expect(transferFolderTree(
+      { libraryId: 1, root: sourceRoot, db: sourceDb },
+      { libraryId: 2, root: targetRoot, db: targetDb },
+      'existing',
+      ''
+    )).resolves.toMatchObject({ transferred: 0, removedFolders: 0 })
+    await expect(readFile(join(targetRoot, 'existing', 'a.jpg'), 'utf8')).resolves.toBe('TARGET')
+    await expect(readFile(join(sourceRoot, 'existing', 'a.jpg'), 'utf8')).resolves.toBe('SOURCE')
+  })
+
   it('avoids overwriting a same-named file already in the target folder', async () => {
     const id = await seed('c.jpg', 'NEW')
     await writeFile(join(targetRoot, 'inbox', 'c.jpg'), 'OLD')
@@ -159,6 +211,34 @@ describe('cross-library asset transfer', () => {
     await expect(readFile(join(targetRoot, 'inbox', 'button.css'), 'utf8')).resolves.toBe('.a{color:red}')
   })
 
+  it('keeps the source css record when the target already owns a different html shell', async () => {
+    await writeFile(join(sourceRoot, 'button.css'), '.a{color:red}')
+    await writeFile(join(sourceRoot, 'button.html'), '<button class="a">src</button>')
+    await writeFile(join(targetRoot, 'inbox', 'button.html'), '<div>dst</div>')
+    const [row] = upsertScanned(sourceDb, 1, [{
+      relPath: 'button.css',
+      name: 'button',
+      type: 'css',
+      format: 'CSS',
+      sizeBytes: 14,
+      mtimeMs: 1,
+      fingerprint: 'fp-button'
+    }])
+
+    const result = await transferAssets(
+      { libraryId: 1, root: sourceRoot, db: sourceDb },
+      { libraryId: 2, root: targetRoot, db: targetDb },
+      [row.assetId],
+      'inbox',
+      true
+    )
+
+    expect(result).toMatchObject({ transferred: 1, keptSource: 1 })
+    expect(existsSync(join(sourceRoot, 'button.css'))).toBe(true)
+    expect(listAssets(sourceDb, 1)).toHaveLength(1)
+    await expect(readFile(join(targetRoot, 'inbox', 'button.html'), 'utf8')).resolves.toBe('<div>dst</div>')
+  })
+
   it('moves a whole folder subtree across libraries keeping its relative paths', async () => {
     await mkdir(join(sourceRoot, '参考', '人物'), { recursive: true })
     await writeFile(join(sourceRoot, '参考', 'a.jpg'), 'A')
@@ -217,7 +297,8 @@ describe('cross-library asset transfer', () => {
     )
 
     expect(result).toMatchObject({ transferred: 0, removedFolders: 1 })
-    expect(ticks).toEqual([[0, 0]])
+    expect(ticks[0]).toEqual([0, 1])
+    expect(ticks[ticks.length - 1]).toEqual([1, 1])
     await expect(readFile(join(targetRoot, 'inbox', '配置', 'index.js'), 'utf8')).resolves.toBe('js')
     expect(existsSync(join(sourceRoot, '配置'))).toBe(false)
   })
@@ -243,8 +324,8 @@ describe('cross-library asset transfer', () => {
     )
 
     expect(result).toMatchObject({ transferred: 1, removedFolders: 2 })
-    expect(ticks[0]).toEqual([0, 1])
-    expect(ticks[ticks.length - 1]).toEqual([1, 1])
+    expect(ticks[0]).toEqual([0, 2])
+    expect(ticks[ticks.length - 1]).toEqual([2, 2])
     /* 目标库只留文件夹自己的名字:源库的父级 前端UI组件 不重建 */
     await expect(readFile(join(targetRoot, '媒体与画廊', 'a.jpg'), 'utf8')).resolves.toBe('A')
     await expect(readFile(join(targetRoot, '媒体与画廊', '索引.jsonl'), 'utf8')).resolves.toBe('index')

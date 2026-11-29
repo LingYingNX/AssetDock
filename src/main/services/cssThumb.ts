@@ -4,6 +4,7 @@ import { join, relative } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import sharp from 'sharp'
+import { sharpTask } from './sharpInput'
 import { playerWrapperUrl } from './htmlPlayer'
 
 /**
@@ -218,34 +219,34 @@ function scaleRootElement(svg: Buffer, width: number, height: number): Buffer {
  */
 export async function renderSvgPreviewPng(absPath: string): Promise<Buffer> {
   const svg = await readFile(absPath)
-  const meta = await sharp(svg).metadata()
+  const meta = await sharpTask(() => sharp(svg).metadata())
   const width = Math.max(1, meta.width ?? RENDER_WIDTH)
   const height = Math.max(1, meta.height ?? RENDER_HEIGHT)
   const scale = Math.max(0.1, Math.min(4, RENDER_WIDTH / width, RENDER_HEIGHT / height))
   const scaled = scaleRootElement(svg, width * scale, height * scale)
   const png = await renderPreviewPng(`data:image/svg+xml;base64,${scaled.toString('base64')}`)
-  const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true })
+  const { data, info } = await sharpTask(() => sharp(png).raw().toBuffer({ resolveWithObject: true }))
   const background = {
     r: data[0] ?? 255,
     g: data[1] ?? 255,
     b: data[2] ?? 255,
     alpha: info.channels === 4 ? (data[3] ?? 255) / 255 : 1
   }
-  const trimmed = await sharp(png).trim({ background, threshold: 12 }).toBuffer({ resolveWithObject: true })
+  const trimmed = await sharpTask(() => sharp(png).trim({ background, threshold: 12 }).toBuffer({ resolveWithObject: true }))
   const pad = Math.max(24, Math.round(Math.max(trimmed.info.width, trimmed.info.height) * 0.18))
-  return sharp(trimmed.data)
+  return sharpTask(() => sharp(trimmed.data)
     .extend({ top: pad, bottom: pad, left: pad, right: pad, background })
     .png()
-    .toBuffer()
+    .toBuffer())
 }
 
 /** 截图 → 640px 长边 JPEG(与位图缩略图同一编码参数,便于共用缓存目录) */
 export async function renderCssThumbJpeg(html: string, size: number, libPath: string): Promise<Buffer> {
   const png = await renderCssPreviewPng(html, libraryTempDir(libPath))
-  return sharp(png)
+  return sharpTask(() => sharp(png)
     .resize(size, size, { fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 84, mozjpeg: true })
-    .toBuffer()
+    .toBuffer())
 }
 
 /**
@@ -256,7 +257,7 @@ export async function renderCssThumbJpeg(html: string, size: number, libPath: st
  * 裁不出内容(纯色页)时退回原图,避免产出空图。
  */
 async function trimToContent(png: Buffer, size: number): Promise<Buffer> {
-  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  const { data, info } = await sharpTask(() => sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true }))
   // 取左上角像素当「空白色」:居中卡片的页面四周都铺着网页自己的底色
   const bg = [data[0], data[1], data[2]]
   // sharp 的 trim 依赖 alpha,对 JPEG 渲染出的不透明底色判定不稳,这里自己扫边界
@@ -286,14 +287,14 @@ async function trimToContent(png: Buffer, size: number): Promise<Buffer> {
   // 内容几乎铺满或几乎为空时都不裁:前者没必要,后者会放大成噪点
   const usable = w * h > info.width * info.height * 0.02 && (w < info.width * 0.98 || h < info.height * 0.98)
   const source = usable
-    ? await sharp(png).extract({ left, top, width: w, height: h }).toBuffer()
+    ? await sharpTask(() => sharp(png).extract({ left, top, width: w, height: h }).toBuffer())
     : png
   // contain 而不是 cover:裁到内容框后按长边铺满,宽条形卡片不会被横向裁断,
   // 留白用页面自己的底色补,视觉上仍是一整块作品而不是「迷你卡在空画布中间」。
-  return sharp(source)
+  return sharpTask(() => sharp(source)
     .resize(size, size, { fit: 'contain', background: { r: bg[0], g: bg[1], b: bg[2], alpha: 1 } })
     .jpeg({ quality: 84, mozjpeg: true })
-    .toBuffer()
+    .toBuffer())
 }
 
 /**

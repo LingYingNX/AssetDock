@@ -23,29 +23,61 @@
 .dedup-progress{padding:10px 20px 0;flex:none}
 .dedup-progress-text{display:block;margin-bottom:6px;color:var(--t3);font-size:var(--fs-cap);font-variant-numeric:tabular-nums}
 .dedup-progress-bar{display:block;height:3px;border-radius:2px;background:var(--acc);transition:width var(--dur-slow) var(--ease-out)}
+.dedup-viewbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 20px;border-bottom:1px solid var(--line);flex:none}
+.dedup-bulk{display:flex;align-items:center;gap:4px;min-width:0}
+.dedup-text-btn{height:26px;padding:0 8px;border:0;border-radius:var(--r-xs);background:transparent;color:var(--acc2);font-size:var(--fs-sub);cursor:pointer}
+.dedup-text-btn:hover:not(:disabled){background:var(--acc-soft)}
+.dedup-text-btn:disabled{opacity:.5;cursor:default}
+.dedup-bulk-count{margin-left:6px;color:var(--t3);font-size:var(--fs-cap);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dedup-view-controls{display:flex;align-items:center;gap:12px;flex:none}
+.dedup-view-toggle{display:inline-flex;padding:2px;border-radius:var(--r-sm);background:var(--bg4)}
+.dedup-view-btn{width:30px;height:26px;display:grid;place-items:center;border:0;border-radius:var(--r-sm);background:transparent;color:var(--t3);cursor:pointer}
+.dedup-view-btn:hover{color:var(--t1)}
+.dedup-view-btn.on{background:var(--bg0);color:var(--acc2);box-shadow:0 1px 3px rgba(20,60,120,.14)}
+.dedup-view-btn .ic{width:var(--ic-sm);height:var(--ic-sm)}
+.dedup-size{display:flex;align-items:center;gap:6px;color:var(--t3);font-size:var(--fs-cap)}
+.dedup-size .ic{width:var(--ic-xs);height:var(--ic-xs)}
+.dedup-size input[type="range"]{width:110px;accent-color:var(--acc2);cursor:pointer}
 /* min-height:0:滚动容器在 flex 里生效的前提 */
 .dedup-body{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:20px;background:var(--bg3)}
 .dedup-empty{height:100%;min-height:200px;display:grid;place-items:center;gap:10px;text-align:center;color:var(--t3);font-size:var(--fs-sub)}
 .dedup-empty p{margin:0}
+.dedup-empty-hint{font-size:var(--fs-cap);opacity:.8}
 .dedup-empty-icon{width:var(--ic-xl);height:var(--ic-xl);color:var(--t3);opacity:.7}
 .dedup-empty-icon.spin{animation:dedup-spin 1.4s linear infinite}
 @keyframes dedup-spin{to{transform:rotate(360deg)}}
 .dedup-group{margin-bottom:18px}
 .dedup-group:last-child{margin-bottom:0}
+.dedup-group.off{opacity:.5}
+.dedup-group-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:var(--t3);font-size:var(--fs-cap)}
+.dedup-group-check{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.dedup-group-check input{width:14px;height:14px;accent-color:var(--acc2);cursor:pointer}
 .dedup-group-cards{display:flex;flex-wrap:wrap;gap:12px}
-.dedup-card{width:224px;padding:0;border:1px solid var(--line);border-radius:var(--r-m);background:var(--bg0);text-align:left;cursor:pointer;font:inherit;transition:border-color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out),transform var(--dur-hover) var(--ease-out),opacity var(--dur-hover) var(--ease-out)}
+.dedup-group-cards.list{flex-direction:column;gap:8px}
+.dedup-card{width:var(--dedup-card-w,224px);padding:0;border:1px solid var(--line);border-radius:var(--r-m);background:var(--bg0);text-align:left;cursor:pointer;font:inherit;transition:border-color var(--dur-hover) var(--ease-out),box-shadow var(--dur-hover) var(--ease-out),opacity var(--dur-hover) var(--ease-out)}
 /* 未保留的重复项整体降亮:与左侧推荐项拉开主次 */
 .dedup-card:not(.on){opacity:.62}
-.dedup-card:not(:active):hover{transform:translateY(-1px);border-color:var(--line2)}
+.dedup-card:not(:active):hover{border-color:var(--line2)}
+/* 点素材只换边框,不做全局 button:active 的缩放回弹 */
+.dedup-card:active:not([disabled]){transform:none;opacity:1}
+.dedup-card:disabled{cursor:default}
 .dedup-card.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
 .dedup-card-img{position:relative;display:block;aspect-ratio:4/3;overflow:hidden;border-radius:var(--r-m) var(--r-m) 0 0;background:var(--bg4)}
 .dedup-card-img img{display:block;width:100%;height:100%;object-fit:cover}
 .dedup-card-badge{position:absolute;top:6px;left:6px;display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:var(--r-xs);background:rgba(0,0,0,.55);color:#fff;font-size:var(--fs-cap);line-height:1}
 .dedup-card-badge .ic{width:var(--ic-xs);height:var(--ic-xs)}
-.dedup-card-check{position:absolute;top:6px;right:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:var(--acc2);color:#fff}
-.dedup-card-check .ic{width:var(--ic-xs);height:var(--ic-xs)}
+.dedup-card-keep{position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:var(--r-xs);background:var(--acc2);color:#fff;font-size:var(--fs-cap);line-height:1}
+.dedup-card-keep .ic{width:var(--ic-xs);height:var(--ic-xs)}
 .dedup-card-meta{display:flex;flex-direction:column;gap:2px;padding:8px 10px 10px}
-.dedup-card-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1);font-size:var(--fs-body)}
+.dedup-card-name-row{display:flex;align-items:center;gap:6px;min-width:0}
+.dedup-card-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1);font-size:var(--fs-body)}
+.dedup-tag{flex:none;padding:1px 5px;border-radius:var(--r-xs);font-size:var(--fs-cap);line-height:1.4}
+.dedup-tag.recommend{background:var(--bg4);color:var(--t2)}
+.dedup-tag.keep{background:var(--acc2);color:#fff}
+.dedup-card-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t2);font-size:var(--fs-cap)}
 .dedup-card-dims{color:var(--t3);font-size:var(--fs-cap);font-variant-numeric:tabular-nums}
+.dedup-card.list{display:flex;align-items:stretch;width:100%}
+.dedup-card.list .dedup-card-img{width:120px;flex:none;aspect-ratio:4/3;border-radius:var(--r-m) 0 0 var(--r-m)}
+.dedup-card.list .dedup-card-meta{flex:1;min-width:0;justify-content:center;padding:8px 12px}
 .dedup-footer{padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);flex:none}
 .dedup-footer-count{color:var(--t3);font-size:var(--fs-cap);font-variant-numeric:tabular-nums}

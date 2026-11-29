@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { detectFormat } from '../../shared/formats'
 import { probeVideo } from './videoMeta'
+import { isSharpLoadable, sharpTask } from './sharpInput'
 
 export interface ImageProbe {
   width?: number
@@ -17,7 +18,8 @@ export async function probeImageMeta(absPath: string, relPath: string): Promise<
 
   try {
     if (spec.probe === 'sharp') {
-      const meta = await sharp(absPath).metadata()
+      if (!(await isSharpLoadable(absPath))) return {}
+      const meta = await sharpTask(() => sharp(absPath).metadata())
       return { width: meta.width, height: meta.height }
     }
     if (spec.probe === 'psd') return await probePsd(absPath)
@@ -65,6 +67,6 @@ async function probePdf(absPath: string): Promise<ImageProbe> {
 async function probeHeic(absPath: string): Promise<ImageProbe> {
   const heicConvert = (await import('heic-convert')).default
   const jpeg = await heicConvert({ buffer: await readFile(absPath), format: 'JPEG', quality: 0.8 })
-  const meta = await sharp(Buffer.from(jpeg)).metadata()
+  const meta = await sharpTask(() => sharp(Buffer.from(jpeg)).metadata())
   return { width: meta.width, height: meta.height }
 }

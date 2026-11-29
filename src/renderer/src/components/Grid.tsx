@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
 import { useUI } from '../store/ui'
 import { queryAssets } from '../data/query'
@@ -55,7 +55,8 @@ export function Grid(): React.JSX.Element {
   const search = useUI((s) => s.search)
   const filters = useUI((s) => s.filters)
   const stripColor = useUI((s) => s.stripColor)
-  const colw = useUI((s) => s.colw)
+  /* 滑块拖动时先让控件跟上,网格按 React 能承受的节奏追赶,避免 2 万项每格重排 */
+  const colw = useDeferredValue(useUI((s) => s.colw))
   const showName = useUI((s) => s.display.name)
   const clearSelection = useUI((s) => s.clearSelection)
   const setSelectedIds = useUI((s) => s.setSelectedIds)
@@ -323,6 +324,14 @@ function CardRows({
   scrollEl: React.RefObject<HTMLDivElement | null>
 }): React.JSX.Element {
   const order = useMemo(() => items.map((item) => item.id), [items])
+  const layout = useMemo(() => {
+    const avail = Math.max(wrapW - PAD_X * 2, colw)
+    const { cols: perRow, width: cellW } = fitColumns(avail, colw, GAP)
+    const rows: Asset[][] = []
+    for (let i = 0; i < items.length; i += perRow) rows.push(items.slice(i, i + perRow))
+    const rowHs = rows.map(() => Math.round((cellW - 2) * 3 / 4 + 2 + captionHeight(showName)))
+    return { rows, rowHs, cellW, perRow }
+  }, [items, colw, wrapW, showName])
   if (!virtual) {
     return (
       <div className="grid v-grid">
@@ -332,12 +341,16 @@ function CardRows({
       </div>
     )
   }
-  const avail = Math.max(wrapW - PAD_X * 2, colw)
-  const { cols: perRow, width: cellW } = fitColumns(avail, colw, GAP)
-  const rows: Asset[][] = []
-  for (let i = 0; i < items.length; i += perRow) rows.push(items.slice(i, i + perRow))
-  const rowHs = rows.map(() => Math.round((cellW - 2) * 3 / 4 + 2 + captionHeight(showName)))
-  return <GridVirtualRows rows={rows} rowHs={rowHs} cellW={cellW} perRow={perRow} scrollEl={scrollEl} />
+  return (
+    <GridVirtualRows
+      rows={layout.rows}
+      rowHs={layout.rowHs}
+      cellW={layout.cellW}
+      perRow={layout.perRow}
+      order={order}
+      scrollEl={scrollEl}
+    />
+  )
 }
 
 function GridVirtualRows({
@@ -345,21 +358,22 @@ function GridVirtualRows({
   rowHs,
   cellW,
   perRow,
+  order,
   scrollEl
 }: {
   rows: Asset[][]
   rowHs: number[]
   cellW: number
   perRow: number
+  order: string[]
   scrollEl: React.RefObject<HTMLDivElement | null>
 }): React.JSX.Element {
-  const order = useMemo(() => rows.flat().map((item) => item.id), [rows])
   const v = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollEl.current,
     estimateSize: (i) => rowHs[i],
     gap: GAP,
-    overscan: 6
+    overscan: 8
   })
   return (
     <div className="v-grid" style={{ position: 'relative', padding: `8px ${PAD_X}px 32px` }}>
@@ -405,10 +419,13 @@ function Waterfall({
   const order = useMemo(() => items.map((item) => item.id), [items])
   /* 非虚拟也走同一套按高度分列:CSS 多列由浏览器分列,长卡会被挤成一列高、一列空,
      右侧留出整条空隙;贪心分列让各列底边齐平 */
-  const avail = Math.max(wrapW - PAD_X * 2, colw)
-  const { cols, width: cellW } = fitColumns(avail, colw, GAP)
-  const columns = assignColumns(items, cellW, cols, showName)
-  const totalH = Math.max(...columns.map((c) => c.h), 0)
+  const layout = useMemo(() => {
+    const avail = Math.max(wrapW - PAD_X * 2, colw)
+    const { cols, width: cellW } = fitColumns(avail, colw, GAP)
+    const columns = assignColumns(items, cellW, cols, showName)
+    return { columns, cellW, totalH: Math.max(...columns.map((c) => c.h), 0) }
+  }, [items, colw, wrapW, showName])
+  const { columns, cellW, totalH } = layout
   return (
     <div style={{ position: 'relative', height: totalH + 40, margin: `8px ${PAD_X}px 32px` }}>
       {columns.map((c, i) =>
@@ -455,7 +472,7 @@ function WaterColumn({
     estimateSize: (i) => items[i].h,
     gap: GAP,
     /* 文件夹切换会同时替换整列虚拟项;保留少量预渲染即可兼顾滚动与切目录延迟。 */
-    overscan: 4
+    overscan: 8
   })
   void height
   return (
@@ -481,7 +498,7 @@ function TrashHeader({ canEmpty, onEmpty }: { canEmpty: boolean; onEmpty: () => 
       <span style={{ fontSize: 11.5, color: 'var(--t3)' }}>回收站中的素材 · 恢复:右键 →「从回收站恢复」</span>
       {canEmpty && (
         <button className="btn-clear" style={{ marginLeft: 'auto' }} onClick={onEmpty}>
-          清空回收站(仅移除记录,不动文件)
+          清空回收站(删除磁盘文件)
         </button>
       )}
     </div>
