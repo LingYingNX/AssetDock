@@ -182,6 +182,11 @@ export function migrateLibrary(
       const folderOrders = globalDb.prepare('SELECT path, position FROM folder_orders WHERE library_id = ?').all(lib.id) as { path: string; position: number }[]
       const insFolderOrder = db.prepare('INSERT INTO folder_orders(library_id, path, position) VALUES (?, ?, ?)')
       for (const folder of folderOrders) insFolderOrder.run(lib.id, folder.path, folder.position)
+      const purgedPaths = globalDb
+        .prepare('SELECT rel_path, purged_at FROM purged_paths WHERE library_id = ?')
+        .all(lib.id) as { rel_path: string; purged_at: string }[]
+      const insPurgedPath = db.prepare('INSERT OR IGNORE INTO purged_paths(library_id, rel_path, purged_at) VALUES (?, ?, ?)')
+      for (const purged of purgedPaths) insPurgedPath.run(lib.id, purged.rel_path, purged.purged_at)
       // 标签:仅本库引用的
       const tagRows = globalDb
         .prepare(

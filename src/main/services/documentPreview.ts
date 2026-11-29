@@ -2570,10 +2570,15 @@ export async function collectOrphanDocumentPreviews(
   const root = join(libPath, '.mediahub', 'previews', 'documents')
   let removed = 0
   const { readdir } = await import('node:fs/promises')
+  const doomed: string[] = []
   for (const name of await readdir(root).catch(() => [] as string[])) {
-    if (liveFingerprints.has(name)) continue
-    await rm(join(root, name), { recursive: true, force: true }).catch(() => undefined)
-    removed++
+    if (!liveFingerprints.has(name)) doomed.push(name)
+  }
+  for (let i = 0; i < doomed.length; i += 16) {
+    await Promise.all(doomed.slice(i, i + 16).map((name) =>
+      rm(join(root, name), { recursive: true, force: true }).catch(() => undefined)
+    ))
+    removed += Math.min(16, doomed.length - i)
   }
   return removed
 }

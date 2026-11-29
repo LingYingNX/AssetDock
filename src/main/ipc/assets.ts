@@ -5,7 +5,7 @@ import {
   addTag, removeTag, applyMovedAssets, deleteFolderTree, renameAssetFolder, renameFolderOrders, renameFolderStyles,
   pruneFolderStyles,
   listFolderOrders, replaceFolderOrders, listFolderStyles, setFolderStyles, listAssetPage, updateAsset, getLibrary, sanitizeAssetPatch,
-  upsertScanned, addPurgedPaths, getAppState, trashAssets, type AssetPatch
+  upsertScanned, addPurgedPaths, clearPurgedPaths, getAppState, trashAssets, type AssetPatch
 } from '../services/store'
 import { ensureLibraryStorage, hasLibDb } from '../services/libraryDb'
 import {
@@ -24,14 +24,14 @@ import { queueThumbWarmup } from './thumbs'
 import { attachRootWatcher, watchManager, withoutRootWatcher } from './watch'
 import { formatSpec, needsVideoTranscode } from '../../shared/formats'
 import { realPathWithinRoot, removeFilesWithinRoot } from '../services/libResolve'
-import { ensureTranscodedVideo } from '../services/transcode'
+import { collectOrphanTranscodes, ensureTranscodedVideo } from '../services/transcode'
 import { ensureBlendPreview } from '../services/externalPreview'
-import { ensureImagePreview } from '../services/imagePreview'
+import { collectOrphanImagePreviews, ensureImagePreview } from '../services/imagePreview'
 import { configuredToolPath, probeTool, type ExternalToolKey } from '../services/externalTools'
-import { countPdfPages } from '../services/aiPreview'
+import { collectOrphanAiPreviews, countPdfPages } from '../services/aiPreview'
 import { playerWrapperUrl } from '../services/htmlPlayer'
 import { importDroppedFiles } from '../services/fileImport'
-import { ensureDocumentPreview, removeDocumentPreviewIfUnused } from '../services/documentPreview'
+import { collectOrphanDocumentPreviews, ensureDocumentPreview, removeDocumentPreviewIfUnused } from '../services/documentPreview'
 import { transferAssets, transferFolderTree } from '../services/assetTransfer'
 import { cacheFolderList, cachedFolderList, invalidateFolderList } from './folderListCache'
 import { runtimeLog, errorCode } from '../services/runtimeLog'
@@ -54,8 +54,12 @@ function compactAssetRow(row: Record<string, unknown>): Record<string, unknown> 
  */
 async function pruneEmptiedFolders(s: Scope, libraryId: number, relPaths: readonly string[]): Promise<number> {
   let removed = 0
-  for (const folder of new Set(relPaths.map(folderParent).filter(Boolean))) {
-    removed += await removeEmptyFolderChain(s.libPath, folder)
+  const folders = [...new Set(relPaths.map(folderParent).filter(Boolean))]
+  for (let i = 0; i < folders.length; i += 16) {
+    const batch = await Promise.all(folders.slice(i, i + 16).map((folder) =>
+      removeEmptyFolderChain(s.libPath, folder).catch(() => 0)
+    ))
+    for (const count of batch) removed += count
   }
   if (removed > 0) {
     replaceFolderOrders(
@@ -101,7 +105,9 @@ async function purgeTrashRows(
   label: string
 ): Promise<{ ok: boolean; purged: number; failed: number }> {
   const startedAt = Date.now()
-  const report = purgeProgressReporter(libraryId, rows.length, label)
+  /* 文件删除与缓存清理各占一半,否则清理阶段进度条停在 100% 像卡死 */
+  const totalWork = rows.length * 2
+  const report = purgeProgressReporter(libraryId, totalWork, label)
   report(0)
   const removed = await removeFilesWithinRoot(
     s.libPath,
@@ -110,28 +116,35 @@ async function purgeTrashRows(
   )
   const deleted = rows.filter((_row, index) => removed[index])
   report(rows.length)
-  if (rows.length > 0) {
-    send('assets:purge-progress', { libraryId, done: rows.length, total: rows.length, label: '正在清理缓存' })
-  }
   const CHUNK = 500
-  let purged = 0
-  for (let i = 0; i < deleted.length; i += CHUNK) {
-    const ids = deleted.slice(i, i + CHUNK).map((row) => row.id)
-    const placeholders = ids.map(() => '?').join(',')
-    purged += s.db
-      .prepare(`DELETE FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL AND id IN (${placeholders})`)
-      .run(libraryId, ...ids).changes
-  }
+  const purged = s.db.transaction(() => {
+    let count = 0
+    for (let i = 0; i < deleted.length; i += CHUNK) {
+      const ids = deleted.slice(i, i + CHUNK).map((row) => row.id)
+      const placeholders = ids.map(() => '?').join(',')
+      count += s.db
+        .prepare(`DELETE FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL AND id IN (${placeholders})`)
+        .run(libraryId, ...ids).changes
+    }
+    return count
+  })()
   addPurgedPaths(s.db, libraryId, deleted.map((row) => row.rel_path))
   await removeThumbsIfUnused(s.libPath, s.db, libraryId, deleted.map((row) => row.fingerprint))
-  /* 只有文档才有预览目录;图片/视频也逐行 rm 等于给每次清空加几千次无意义系统调用 */
-  const documentFingerprints = deleted.filter((row) => row.type === 'document').map((row) => row.fingerprint)
-  const PREVIEW_BATCH = 16
-  for (let i = 0; i < documentFingerprints.length; i += PREVIEW_BATCH) {
-    await Promise.all(documentFingerprints.slice(i, i + PREVIEW_BATCH).map((fingerprint) =>
-      removeDocumentPreviewIfUnused(s.libPath, s.db, libraryId, fingerprint).catch(() => undefined)
-    ))
+  if (deleted.length > 0) {
+    /* 派生缓存按指纹目录存放:删完行后只按 live 集合清孤儿,不再为每条文档单独查一次库 */
+    const live = new Set(
+      (s.db.prepare('SELECT DISTINCT fingerprint FROM assets WHERE library_id = ? AND deleted_at IS NULL')
+        .all(libraryId) as { fingerprint: string }[]).map((row) => row.fingerprint)
+    )
+    await Promise.all([
+      collectOrphanDocumentPreviews(s.libPath, live),
+      collectOrphanAiPreviews(s.libPath, live),
+      collectOrphanImagePreviews(s.libPath, live),
+      collectOrphanTranscodes(s.libPath, live)
+    ]).catch(() => undefined)
+    await pruneEmptiedFolders(s, libraryId, deleted.map((row) => row.rel_path))
   }
+  if (totalWork > 0) send('assets:purge-progress', { libraryId, done: totalWork, total: totalWork, label })
   const failed = rows.length - deleted.length
   runtimeLog('assets-purge-done', { libraryId, rows: rows.length, purged, failed, ms: Date.now() - startedAt })
   return { ok: failed === 0, purged, failed }
@@ -542,8 +555,8 @@ export function registerAssetsIpc(): void {
         /* 缓存清理失败不回滚库状态:下次对账还能再清 */
         runtimeLog('assets-trash-cache-error', { libraryId, code: errorCode(error) })
       }
-      send('assets:changed', { libraryId })
-      return { trashed: result.trashed, failed: result.failed }
+      if (result.trashedIds.length > 0) send('assets:changed', { libraryId, assetIds: result.trashedIds })
+      return { trashed: result.trashed, failed: result.failed, trashedIds: result.trashedIds }
     } finally {
       releaseScope(s)
     }
@@ -822,8 +835,22 @@ export function registerAssetsIpc(): void {
         .get(id, libraryId) as { rel_path: string; fingerprint: string; missing: number; format: string } | undefined
       if (!row) return { error: '素材不存在' }
       if (row.missing) return { error: '缺失文件不能重命名' }
-      const relPath = await withoutRootWatcher(libraryId, s.libPath, () => renameLibraryAsset(s.libPath, row.rel_path, newName))
-      s.db.prepare('UPDATE assets SET rel_path = ? WHERE id = ? AND library_id = ?').run(relPath, id, libraryId)
+      const relPath = await withoutRootWatcher(libraryId, s.libPath, async () => {
+        const renamed = await renameLibraryAsset(s.libPath, row.rel_path, newName)
+        try {
+          s.db.prepare('UPDATE assets SET rel_path = ? WHERE id = ? AND library_id = ?').run(renamed, id, libraryId)
+        } catch (error) {
+          /* 磁盘已改名但库没跟上时必须改回,否则扫描会把同一文件当成新素材并丢掉用户数据 */
+          const oldName = row.rel_path.split('/').pop() ?? ''
+          try {
+            await renameLibraryAsset(s.libPath, renamed, oldName)
+          } catch {
+            throw new Error('重命名失败，且无法恢复原文件名，请检查素材文件')
+          }
+          throw error
+        }
+        return renamed
+      })
       if (row.fingerprint) await retargetThumb(s.libPath, row.fingerprint, relPath)
       if (row.format === 'CSS') await renameShellAlongside(s.libPath, row.rel_path, relPath)
       send('assets:changed', { libraryId, assetIds: [id] })
@@ -851,6 +878,8 @@ export function registerAssetsIpc(): void {
       })
       if (imported.entries.length > 0) {
         await withoutRootWatcher(libraryId, s.libPath, async () => {
+          /* 用户明确重新导入同一路径时,旧墓碑不能继续挡住入库 */
+          clearPurgedPaths(s.db, libraryId, imported.entries.map((entry) => entry.relPath))
           upsertScanned(s.db, libraryId, imported.entries)
         })
       }
@@ -1084,7 +1113,7 @@ export function registerAssetsIpc(): void {
       const rows = s.db
         .prepare('SELECT id, fingerprint, rel_path, type FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL')
         .all(libraryId) as TrashRow[]
-      return await purgeTrashRows(s, libraryId, rows, '正在清空回收站')
+      return await withoutRootWatcher(libraryId, s.libPath, () => purgeTrashRows(s, libraryId, rows, '正在清空回收站'))
     } finally {
       releaseScope(s)
     }
@@ -1108,7 +1137,7 @@ export function registerAssetsIpc(): void {
           .prepare(`SELECT id, fingerprint, rel_path, type FROM assets WHERE library_id = ? AND deleted_at IS NOT NULL AND id IN (${placeholders})`)
           .all(libraryId, ...batch) as TrashRow[]))
       }
-      return await purgeTrashRows(s, libraryId, rows, '正在彻底删除')
+      return await withoutRootWatcher(libraryId, s.libPath, () => purgeTrashRows(s, libraryId, rows, '正在彻底删除'))
     } finally {
       releaseScope(s)
     }
@@ -1135,6 +1164,7 @@ export function registerAssetsIpc(): void {
         const imported = await copyEagleLibraryAssets(folderPath, s.libPath, eagle, (done) => {
           send('library:scan', { libraryId, done, phase: 'moving' })
         })
+        clearPurgedPaths(s.db, libraryId, imported.entries.map((entry) => entry.relPath))
         upsertScanned(s.db, libraryId, imported.entries)
         send('library:scan', { libraryId, done: imported.imported, phase: 'done', added: imported.imported })
         invalidateFolderList(libraryId)

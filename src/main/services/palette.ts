@@ -110,7 +110,7 @@ export async function extractPaletteFromImage(absPath: string): Promise<PaletteC
 export interface RefreshPalettesOptions {
   /** 指定素材 id 时无条件重抽(扫描到内容变化);缺省时只补 palette 为空的行 */
   assetIds?: number[]
-  onProgress?: (done: number) => void
+  onProgress?: (done: number, assetId: number) => void
 }
 
 /**
@@ -142,18 +142,30 @@ export async function refreshPalettes(
   ) as { id: number; rel_path: string }[]
 
   const update = db.prepare('UPDATE assets SET palette = ? WHERE id = ?')
+  const flush = db.transaction((batch: { id: number; palette: string }[]) => {
+    for (const item of batch) update.run(item.palette, item.id)
+  })
   const join = await import('node:path')
   let done = 0
+  let pending: { id: number; palette: string }[] = []
   for (const row of rows) {
     const abs = join.join(libPath, row.rel_path)
     try {
       const palette = await extractPaletteFromImage(abs)
-      if (palette.length > 0) update.run(JSON.stringify(palette), row.id)
+      if (palette.length > 0) {
+        pending.push({ id: row.id, palette: JSON.stringify(palette) })
+        /* 与渲染层每 25 条增量事件对齐:先落库再回调,卡片不会读到旧 palette */
+        if (pending.length >= 25) {
+          flush(pending)
+          pending = []
+        }
+      }
     } catch {
       /* 解码失败静默降级:palette 保持为空 */
     }
     done++
-    onProgress?.(done)
+    onProgress?.(done, row.id)
   }
+  if (pending.length > 0) flush(pending)
   return done
 }

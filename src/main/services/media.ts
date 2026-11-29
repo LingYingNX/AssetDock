@@ -55,7 +55,7 @@ export const HTML_PREVIEW_CSP =
   "img-src media: data: blob: https: http:; " +
   "font-src data: https: http: media:; " +
   "media-src media: data: blob: https: http:; " +
-  "connect-src https: http: data: blob: media:; " +
+  "connect-src 'none'; " +
   "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 /** 扩展名 → MIME;未知扩展名按二进制流处理(纯函数,便于测试) */
@@ -87,6 +87,11 @@ export function parseRangeHeader(range: string, total: number): { start: number;
 /** 缩略图缓存参数只接受内容指纹,不能把任意字符串拼进缓存路径。 */
 export function isValidThumbFingerprint(value: string): boolean {
   return /^[0-9a-f]{20}$/i.test(value)
+}
+
+/** 素材库的隐藏/内部路径不允许经 media:// 暴露给预览页。 */
+export function isPrivateMediaPath(rel: string): boolean {
+  return rel.split(/[\\/]/).some((part) => part === '..' || part.startsWith('.') || part.startsWith('~$'))
 }
 
 /**
@@ -127,9 +132,21 @@ export function isAllowedMediaReferrer(referrer: string, allowEmpty = false): bo
   }
 }
 
-function serveFile(path: string, type: string, immutable: boolean, size?: number): Response {
+function corsHeaders(request: Request): Record<string, string> {
+  // HTML 预览页也使用 media://;不能给它通配 CORS，否则去掉 same-origin 后
+  // 仍然可以被页面脚本跨来源读取。
+  return (request.referrer ?? '').startsWith('media:') ? {} : CORS_HEADERS
+}
+
+function serveFile(
+  path: string,
+  type: string,
+  immutable: boolean,
+  size: number | undefined,
+  cors: Record<string, string>
+): Response {
   const headers: Record<string, string> = {
-    ...CORS_HEADERS,
+    ...cors,
     'content-type': type,
     'accept-ranges': 'bytes',
     // 缩略图文件名即指纹,天然内容寻址;带指纹的原图 URL 同理
@@ -166,6 +183,7 @@ export function registerMediaProtocol(): void {
       if (!lib || !rel || rel.split(/[\\/]/).some((part) => part === '..')) {
         return new Response('forbidden', { status: 403 })
       }
+      if (isPrivateMediaPath(rel)) return new Response('forbidden', { status: 403 })
       const abs = join(lib.path, rel)
       let realPath = await realPathWithinRoot(lib.path, abs)
       if (!realPath) {
@@ -185,6 +203,24 @@ export function registerMediaProtocol(): void {
 
       if ((thumbRequested || transcodeRequested || blendRequested || aiPageRequested || imagePreviewRequested) && !isValidThumbFingerprint(fingerprint)) {
         return new Response('forbidden', { status: 403 })
+      }
+
+      let derivedRow: { fingerprint: string; deleted_at: string | null } | null = null
+      if (thumbRequested || transcodeRequested || blendRequested || aiPageRequested || imagePreviewRequested) {
+        const scope = libScopeDb(libId)
+        try {
+          const row = scope
+            ? scope.db
+              .prepare('SELECT fingerprint, deleted_at FROM assets WHERE library_id = ? AND rel_path = ?')
+              .get(libId, rel) as { fingerprint: string; deleted_at: string | null } | undefined
+            : undefined
+          derivedRow = row ?? null
+        } finally {
+          libScopeRelease(scope)
+        }
+        if (!derivedRow || derivedRow.fingerprint !== fingerprint) {
+          return new Response('forbidden', { status: 403 })
+        }
       }
 
       if (transcodeRequested) {
@@ -215,15 +251,7 @@ export function registerMediaProtocol(): void {
 
       if (thumbRequested) {
         // 回收站素材的缩略图已随删除清理;此处不再懒生成,直接回原图,避免把刚删掉的缓存写回来
-        const scope = libScopeDb(libId)
-        let trashed = false
-        try {
-          trashed = scope
-            ? !!scope.db.prepare('SELECT 1 FROM assets WHERE library_id = ? AND rel_path = ? AND deleted_at IS NOT NULL LIMIT 1').get(libId, rel)
-            : false
-        } finally {
-          libScopeRelease(scope)
-        }
+        const trashed = derivedRow?.deleted_at != null
         if (!trashed) {
           // 缩略图请求与生成解耦(S1-8):命中缓存直接回;miss 立即回占位 SVG,
           // 生成转后台并发池,完成后 thumbs:progress 通知渲染层重取该图。
@@ -241,7 +269,7 @@ export function registerMediaProtocol(): void {
             // 命中并非永久有效:CSS/SVG 的渲染规则版本升级后要按清单重建。
             const ensured = await ensureThumb(lib.path, realPath, fingerprint, format, meta, look)
             const fresh = await fsp.stat(ensured.path).catch(() => null)
-            if (fresh?.isFile()) return serveFile(ensured.path, 'image/jpeg', true, fresh.size)
+            if (fresh?.isFile()) return serveFile(ensured.path, 'image/jpeg', true, fresh.size, corsHeaders(request))
           }
           const libraryId = libId
           warmThumbInBackground(lib.path, realPath, fingerprint, format, meta, look, () => {
@@ -249,7 +277,7 @@ export function registerMediaProtocol(): void {
           })
           return new Response(inlinePlaceholderSvg(format), {
             status: 200,
-            headers: { ...CORS_HEADERS, 'content-type': 'image/svg+xml', 'cache-control': 'no-store' }
+            headers: { ...corsHeaders(request), 'content-type': 'image/svg+xml', 'cache-control': 'no-store' }
           })
         }
       }
@@ -286,7 +314,7 @@ export function registerMediaProtocol(): void {
         return new Response(Readable.toWeb(stream) as ReadableStream, {
           status: 206,
           headers: {
-            ...CORS_HEADERS,
+            ...corsHeaders(request),
             'content-type': type,
             'content-length': String(end - start + 1),
             'content-range': `bytes ${start}-${end}/${total}`,
@@ -296,7 +324,7 @@ export function registerMediaProtocol(): void {
           }
         })
       }
-      return serveFile(realPath, type, versioned, st.size)
+      return serveFile(realPath, type, versioned, st.size, corsHeaders(request))
     } catch {
       // 细节只进主进程日志;协议响应不回显异常文本,防渲染层被注入后借 500 响应探测内部路径/SQL
       console.error('[media] protocol handler error')

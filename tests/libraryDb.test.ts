@@ -13,9 +13,11 @@ import {
   cachedHandleCount,
   closeAllLibHandles,
   libDbPath,
-  mediaDir
+  mediaDir,
+  migrateLibrary
 } from '../src/main/services/libraryDb'
-import { addPurgedPaths, upsertScanned } from '../src/main/services/store'
+import { addPurgedPaths, clearPurgedPaths, upsertScanned } from '../src/main/services/store'
+import { openMemoryDb } from '../src/main/services/db'
 
 let root: string
 
@@ -86,6 +88,37 @@ describe('迁移幂等', () => {
     expect(upsertScanned(db, 1, [entry])).toEqual([])
     expect((db.prepare('SELECT COUNT(*) AS c FROM assets').get() as { c: number }).c).toBe(1)
     db.close()
+  })
+
+  it('明确重新导入同一路径时清除墓碑', () => {
+    const db = openMemoryLibDb()
+    const entry = {
+      relPath: 'gone.jpg',
+      name: 'gone',
+      type: 'image' as const,
+      format: 'JPG',
+      sizeBytes: 1,
+      mtimeMs: 1,
+      fingerprint: 'fp'
+    }
+    addPurgedPaths(db, 1, ['gone.jpg'])
+    expect(upsertScanned(db, 1, [entry])).toEqual([])
+    clearPurgedPaths(db, 1, ['gone.jpg'])
+    expect(upsertScanned(db, 1, [entry])).toHaveLength(1)
+    db.close()
+  })
+
+  it('迁移到每库数据库时带走墓碑', () => {
+    const global = openMemoryDb()
+    global.prepare('INSERT INTO libraries(id, name, path) VALUES (?, ?, ?)').run(1, 'lib', root)
+    addPurgedPaths(global, 1, ['gone.jpg'])
+
+    expect(migrateLibrary(global, { id: 1, path: root, name: 'lib' })).toBe(true)
+
+    const lib = openLibDb(root)
+    expect(lib.prepare('SELECT rel_path FROM purged_paths WHERE library_id = 1').all()).toEqual([{ rel_path: 'gone.jpg' }])
+    lib.close()
+    global.close()
   })
 
   it('移除后重新加库:旧 library_id 行重挂到新 id,重复行先合并用户数据', () => {

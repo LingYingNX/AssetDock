@@ -27,7 +27,8 @@ describe('trashAssets', () => {
       trashed: 2,
       failed: 1,
       fingerprints: ['fa', 'fb'],
-      documentFingerprints: []
+      documentFingerprints: [],
+      trashedIds: [a.assetId, b.assetId]
     })
     expect(progress.at(-1)).toEqual([3, 3])
     const rows = db.prepare('SELECT id, deleted_at FROM assets ORDER BY id').all() as { id: number; deleted_at: string | null }[]
@@ -47,7 +48,8 @@ describe('trashAssets', () => {
       trashed: 1,
       failed: 0,
       fingerprints: [],
-      documentFingerprints: []
+      documentFingerprints: [],
+      trashedIds: []
     })
     db.close()
   })
@@ -64,7 +66,8 @@ describe('trashAssets', () => {
       trashed: 2,
       failed: 0,
       fingerprints: ['fa', 'fb'],
-      documentFingerprints: ['fb']
+      documentFingerprints: ['fb'],
+      trashedIds: [image.assetId, doc.assetId]
     })
     db.close()
   })

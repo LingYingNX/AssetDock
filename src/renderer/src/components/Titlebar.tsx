@@ -30,6 +30,7 @@ export function Titlebar(): React.JSX.Element {
   const tabs = useUI((s) => s.tabs)
   const activeTabId = useUI((s) => s.activeTabId)
   const openTab = useUI((s) => s.openTab)
+  const moveTab = useUI((s) => s.moveTab)
   const openMenu = useUI((s) => s.openMenu)
   const setOpenMenu = useUI((s) => s.setOpenMenu)
   const inspHidden = useUI((s) => s.inspHidden)
@@ -165,9 +166,18 @@ export function Titlebar(): React.JSX.Element {
               key={t.id}
               data-tab-id={t.id}
               className={`lib-tab${t.id === activeTabId ? ' on' : ''}${t.id === ghost?.id ? ' dragging' : ''}`}
-              title={`${t.name} · 本地库 · 可拖动排序`}
+              title={`${t.name} · 本地库 · 可拖动排序，Alt+←/→ 移动`}
               aria-current={t.id === activeTabId ? 'page' : undefined}
+              aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
               onPointerDown={(e) => onTabPointerDown(e, t.id, t.name)}
+              onKeyDown={(e) => {
+                if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+                const index = tabs.findIndex((tab) => tab.id === t.id)
+                const to = index + (e.key === 'ArrowLeft' ? -1 : 1)
+                if (index < 0 || to < 0 || to >= tabs.length) return
+                e.preventDefault()
+                moveTab(t.id, to)
+              }}
               onClick={() => {
                 if (performance.now() - dragEndAt.current < 300) return
                 setOpenMenu(null)

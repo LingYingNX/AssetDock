@@ -639,7 +639,13 @@ function trimAssetCache(): void {
 
 /** 彻底删除成功后直接从内存摘掉;大库不再为一次清理全量重拉所有分页 */
 function forgetAssets(libraryId: number, ids: ReadonlySet<string>): void {
-  if (ids.size === 0 || !useUI.getState().assets.some((a) => ids.has(a.id))) return
+  if (ids.size === 0) return
+  /* 缓存永远按库更新;清空/彻底删除可能在用户切库后才返回 */
+  const cached = assetCache.get(libraryId)
+  if (cached) assetCache.set(libraryId, cached.filter((a) => !ids.has(a.id)))
+  const state = useUI.getState()
+  const activeLibraryId = state.tabs.find((x) => x.id === state.activeTabId)?.libraryId
+  if (activeLibraryId !== libraryId || !state.assets.some((a) => ids.has(a.id))) return
   useUI.setState((s) => ({
     assets: s.assets.filter((a) => !ids.has(a.id)),
     ...withSelection(s.selectedIds.filter((id) => !ids.has(id))),
@@ -651,8 +657,6 @@ function forgetAssets(libraryId: number, ids: ReadonlySet<string>): void {
     cssDirty: s.lightboxId && ids.has(s.lightboxId) ? false : s.cssDirty,
     ctxMenu: null
   }))
-  const cached = assetCache.get(libraryId)
-  if (cached) assetCache.set(libraryId, cached.filter((a) => !ids.has(a.id)))
 }
 
 export const useUI = create<UIState>((set, get) => {
@@ -948,11 +952,12 @@ export const useUI = create<UIState>((set, get) => {
           const rows = incoming.map(rowToAsset)
           const byId = new Map(rows.map((a) => [a.dbId as number, a]))
           const idSet = new Set(byId.keys())
+          const requested = new Set(assetIds)
           const keep: Asset[] = []
           for (const a of s.assets) {
             if (a.dbId != null && idSet.has(a.dbId)) {
               keep.push(byId.get(a.dbId) as Asset)
-            } else if (assetIds.includes(a.dbId as number)) {
+            } else if (a.dbId != null && requested.has(a.dbId)) {
               // 事件点名但查询缺席 = 行已硬删,原地剔除
             } else {
               keep.push(a)
@@ -1329,6 +1334,8 @@ export const useUI = create<UIState>((set, get) => {
         get().setTransferProgress(null)
         if ('error' in result) {
           get().showToast(result.error, 'warn')
+          /* 同库剪切可能已移动了前半批文件,失败后必须回读磁盘/库的真实状态 */
+          get().reloadActiveLibrary()
           return
         }
         const skipped = result.skipped > 0 ? `，跳过 ${result.skipped} 个不可用素材` : ''
@@ -1760,7 +1767,7 @@ export const useUI = create<UIState>((set, get) => {
       const count = trashed.length
       if (!window.confirm(`清空回收站会删除 ${count} 条素材的数据库记录、缩略图缓存与磁盘原文件。确定继续吗?`)) return
       get().setPurgeProgress({ libraryId, done: 0, total: count, label: '正在清空回收站' })
-      const done = (r?: { ok: boolean; failed?: number }): void => {
+      const done = (r?: { ok: boolean; purged?: number; failed?: number }): void => {
         if (r?.failed) {
           get().showToast(`有 ${r.failed} 条素材的文件未能删除，记录已保留`, 'warn')
           void get().reloadActiveLibrary()
@@ -1788,10 +1795,11 @@ export const useUI = create<UIState>((set, get) => {
       )
       const dbIds = targets.map((a) => a.dbId as number)
       if (dbIds.length === 0) return
+      if (!window.confirm(`彻底删除 ${dbIds.length} 个素材？将同时删除数据库记录、缩略图缓存与磁盘原文件，且无法撤销。`)) return
       const libraryId = t.libraryId
       const targetIds = new Set(targets.map((a) => a.id))
       get().setPurgeProgress({ libraryId, done: 0, total: dbIds.length, label: '正在彻底删除' })
-      const done = (r?: { ok: boolean; failed?: number }): void => {
+      const done = (r?: { ok: boolean; purged?: number; failed?: number }): void => {
         if (r?.failed) {
           get().showToast(`有 ${r.failed} 条素材的文件未能删除，记录已保留`, 'warn')
           void get().reloadActiveLibrary()
@@ -1803,6 +1811,7 @@ export const useUI = create<UIState>((set, get) => {
           return
         }
         forgetAssets(libraryId, targetIds)
+        get().showToast(`已彻底删除 ${r.purged ?? targetIds.size} 个素材，无法撤销`)
       }
       void window.windowApi.assets.purge(libraryId, dbIds)
         .then(done)

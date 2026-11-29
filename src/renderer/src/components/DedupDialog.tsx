@@ -42,28 +42,43 @@ const CandidateCard = memo(function CandidateCard({
 }): React.JSX.Element {
   const url = `media://${libraryId}/${encodeURIComponent(candidate.relPath)}?v=${candidate.fingerprint}`
   const list = view === 'list'
+  const idBase = `dedup-candidate-${candidate.id}`
+  const labelIds = `${idBase}-action ${idBase}-name${recommended ? ` ${idBase}-recommended` : ''}`
   return (
     <button
       type="button"
       className={`dedup-card${selected ? ' on' : ''}${list ? ' list' : ''}`}
-      aria-pressed={selected}
+      role="radio"
+      aria-checked={selected}
+      aria-labelledby={labelIds}
+      aria-describedby={`${idBase}-path ${idBase}-dims`}
+      tabIndex={selected ? 0 : -1}
+      data-candidate-id={candidate.id}
       disabled={disabled}
       title={selected ? '当前保留这张' : '点击保留这张'}
       onClick={() => onSelect(groupIndex, candidate.id)}
     >
+      <span className="sr-only" id={`${idBase}-action`}>保留</span>
+      {recommended ? <span className="sr-only" id={`${idBase}-recommended`}>推荐</span> : null}
       <span className="dedup-card-img">
-        <img src={url} alt={candidate.name} loading="lazy" />
+        <img
+          src={url}
+          alt=""
+          width={candidate.width || 4}
+          height={candidate.height || 3}
+          loading="lazy"
+        />
         {!list && recommended ? <span className="dedup-card-badge"><Icon name="check" />推荐</span> : null}
         {!list && selected ? <span className="dedup-card-keep"><Icon name="check" />保留</span> : null}
       </span>
       <span className="dedup-card-meta">
         <span className="dedup-card-name-row">
-          <span className="dedup-card-name" title={candidate.name}>{candidate.name}</span>
+          <span className="dedup-card-name" id={`${idBase}-name`} title={candidate.name}>{candidate.name}</span>
           {list && recommended ? <span className="dedup-tag recommend">推荐</span> : null}
           {list && selected ? <span className="dedup-tag keep">保留</span> : null}
         </span>
-        <span className="dedup-card-path" title={candidate.relPath}>{candidate.relPath}</span>
-        <span className="dedup-card-dims">
+        <span className="dedup-card-path" id={`${idBase}-path`} title={candidate.relPath}>{candidate.relPath}</span>
+        <span className="dedup-card-dims" id={`${idBase}-dims`}>
           {candidate.width && candidate.height ? `${candidate.width}×${candidate.height}` : '尺寸未知'}
           {' · '}
           {formatBytes(candidate.sizeBytes)}
@@ -288,6 +303,27 @@ export function DedupDialog(): React.JSX.Element | null {
     })
   }, [])
 
+  const onGroupKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, groupIndex: number): void => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+    const radios = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not([disabled])'))
+    if (radios.length === 0) return
+    const current = radios.findIndex((radio) => radio === document.activeElement)
+    if (current < 0) return
+    let next = current
+    if (event.key === 'Home') {
+      next = 0
+    } else if (event.key === 'End') {
+      next = radios.length - 1
+    } else {
+      const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
+      next = (current + delta + radios.length) % radios.length
+    }
+    event.preventDefault()
+    const candidateId = Number(radios[next].dataset.candidateId)
+    if (Number.isFinite(candidateId)) selectKeeper(groupIndex, candidateId)
+    radios[next].focus()
+  }
+
   const toggleGroup = (groupIndex: number): void => {
     setGroupSelected((prev) => groups.map((_, index) => index === groupIndex ? !(prev[index] ?? true) : (prev[index] ?? true)))
   }
@@ -394,6 +430,7 @@ export function DedupDialog(): React.JSX.Element | null {
                     type="button"
                     className={`dedup-view-btn${view === 'grid' ? ' on' : ''}`}
                     aria-pressed={view === 'grid'}
+                    aria-label="网格排列"
                     title="网格排列"
                     onClick={() => chooseView('grid')}
                   ><Icon name="grid" /></button>
@@ -401,6 +438,7 @@ export function DedupDialog(): React.JSX.Element | null {
                     type="button"
                     className={`dedup-view-btn${view === 'list' ? ' on' : ''}`}
                     aria-pressed={view === 'list'}
+                    aria-label="列表排列"
                     title="列表排列"
                     onClick={() => chooseView('list')}
                   ><Icon name="list" /></button>
@@ -455,7 +493,12 @@ export function DedupDialog(): React.JSX.Element | null {
                       <span>第 {index + 1} 组 · {group.candidates.length} 张</span>
                     </label>
                   </div>
-                  <div className={`dedup-group-cards${view === 'list' ? ' list' : ''}`}>
+                  <div
+                    className={`dedup-group-cards${view === 'list' ? ' list' : ''}`}
+                    role="radiogroup"
+                    aria-label={`第 ${index + 1} 组保留项`}
+                    onKeyDown={(event) => onGroupKeyDown(event, index)}
+                  >
                     {group.candidates.map((candidate, candidateIndex) => (
                       <CandidateCard
                         key={candidate.id}

@@ -170,6 +170,7 @@ export interface TrashAssetsResult {
   failed: number
   fingerprints: string[]
   documentFingerprints: string[]
+  trashedIds: number[]
 }
 
 /**
@@ -184,7 +185,9 @@ export function trashAssets(
   onProgress?: (done: number, total: number) => void
 ): TrashAssetsResult {
   const unique = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))]
-  if (unique.length === 0) return { trashed: 0, failed: 0, fingerprints: [], documentFingerprints: [] }
+  if (unique.length === 0) {
+    return { trashed: 0, failed: 0, fingerprints: [], documentFingerprints: [], trashedIds: [] }
+  }
   type Row = { id: number; fingerprint: string; type: string; deleted_at: string | null }
   const rows: Row[] = []
   for (let i = 0; i < unique.length; i += 500) {
@@ -198,6 +201,7 @@ export function trashAssets(
   let trashed = 0
   const fingerprints: string[] = []
   const documentFingerprints: string[] = []
+  const trashedIds: number[] = []
   d.transaction(() => {
     for (let i = 0; i < unique.length; i += 256) {
       for (const id of unique.slice(i, i + 256)) {
@@ -209,6 +213,7 @@ export function trashAssets(
         }
         if (update.run(deletedAt, id, libraryId).changes > 0) {
           trashed++
+          trashedIds.push(id)
           if (row.fingerprint) fingerprints.push(row.fingerprint)
           if (row.fingerprint && row.type === 'document') documentFingerprints.push(row.fingerprint)
         }
@@ -222,7 +227,8 @@ export function trashAssets(
     trashed,
     failed: unique.length - trashed,
     fingerprints: [...new Set(fingerprints)],
-    documentFingerprints: [...new Set(documentFingerprints)]
+    documentFingerprints: [...new Set(documentFingerprints)],
+    trashedIds
   }
 }
 
@@ -552,6 +558,16 @@ export function addPurgedPaths(d: Database, libraryId: number, relPaths: readonl
     for (const relPath of new Set(relPaths)) {
       if (insert.run(libraryId, relPath).changes === 0) stamp.run(now, libraryId, relPath)
     }
+  })()
+}
+
+/** 用户明确导入/创建了某个路径时，允许它重新进入索引。 */
+export function clearPurgedPaths(d: Database, libraryId: number, relPaths: readonly string[]): void {
+  const unique = [...new Set(relPaths.filter(Boolean))]
+  if (unique.length === 0) return
+  const remove = d.prepare('DELETE FROM purged_paths WHERE library_id = ? AND lower(rel_path) = lower(?)')
+  d.transaction(() => {
+    for (const relPath of unique) remove.run(libraryId, relPath)
   })()
 }
 

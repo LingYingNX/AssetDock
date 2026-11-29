@@ -46,7 +46,8 @@
 .dedup-empty-icon{width:var(--ic-xl);height:var(--ic-xl);color:var(--t3);opacity:.7}
 .dedup-empty-icon.spin{animation:dedup-spin 1.4s linear infinite}
 @keyframes dedup-spin{to{transform:rotate(360deg)}}
-.dedup-group{margin-bottom:18px}
+/* 大列表只渲染视口附近的组，避免 2k+ 组时一次性布局全部卡片 */
+.dedup-group{content-visibility:auto;contain-intrinsic-size:auto 300px;margin-bottom:18px}
 .dedup-group:last-child{margin-bottom:0}
 .dedup-group.off{opacity:.5}
 .dedup-group-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:var(--t3);font-size:var(--fs-cap)}

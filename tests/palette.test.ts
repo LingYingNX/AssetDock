@@ -114,4 +114,14 @@ describe('refreshPalettes (回填)', () => {
     const row = db.prepare('SELECT palette FROM assets WHERE id = ?').get(id) as { palette: string }
     expect(row.palette).not.toContain('123456')
   })
+
+  it('进度回调带素材 id,方便增量刷新而不是整库重拉', async () => {
+    await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 0, g: 0, b: 255 } } }).jpeg().toFile(join(root, 'blue.jpg'))
+    const id = insertAsset('blue.jpg')
+    const progress: Array<[number, number]> = []
+
+    await refreshPalettes(db, 1, root, { onProgress: (done, assetId) => progress.push([done, assetId]) })
+
+    expect(progress.at(-1)).toEqual([1, id])
+  })
 })

@@ -167,13 +167,27 @@ export async function transferAssets(
   if (move && source.libraryId === target.libraryId) {
     const newPaths = new Map<number, string>()
     const items = rows.map((row) => ({ id: row.id, rel_path: row.rel_path, fingerprint: row.fingerprint }))
+    const movedItems: typeof items = []
     try {
       for (const item of items) {
         newPaths.set(item.id, await moveLibraryAsset(target.root, item.rel_path, targetFolder))
+        movedItems.push(item)
         tick()
         reportProgress()
       }
     } catch (error) {
+      /* 磁盘已经移动的前缀必须先落库，否则扫描会把它们当成新素材并丢掉标签/评分。 */
+      if (movedItems.length > 0) {
+        try {
+          applyMovedAssets(target.db, target.libraryId, movedItems, newPaths)
+          for (const item of movedItems) {
+            await retargetThumb(target.root, item.fingerprint, newPaths.get(item.id) ?? item.rel_path).catch(() => undefined)
+          }
+          reportProgress(true)
+        } catch (commitError) {
+          failTransfer(commitError)
+        }
+      }
       failTransfer(error)
       throw error
     }

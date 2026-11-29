@@ -918,19 +918,33 @@ describe('destructive operations', () => {
     return { useUI: mod.useUI, confirm, list, toasts }
   }
 
-  it('purges from trash immediately without a confirmation', async () => {
+  it('purges from trash after confirmation', async () => {
     const calls = { emptyTrash: vi.fn().mockResolvedValue({ ok: true }), purge: vi.fn().mockResolvedValue({ ok: true, purged: 1 }) }
-    const { useUI, confirm, list } = await load(false, calls)
+    const { useUI, confirm, list, toasts } = await load(true, calls)
 
     useUI.getState().purgeAsset('a1')
     await vi.waitFor(() => expect(calls.purge).toHaveBeenCalledTimes(1))
 
     expect(calls.purge).toHaveBeenCalledWith(7, [1])
-    expect(confirm).not.toHaveBeenCalled()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(String(confirm.mock.calls[0][0])).toContain('磁盘原文件')
     expect(useUI.getState().purgeProgress?.label).toBe('正在彻底删除')
     await vi.waitFor(() => expect(useUI.getState().assets).toHaveLength(0))
     await vi.waitFor(() => expect(useUI.getState().purgeProgress).toBeNull())
     expect(list).not.toHaveBeenCalled()
+    expect(toasts.some((toast) => toast.text.includes('无法撤销'))).toBe(true)
+  })
+
+  it('sends nothing when the purge confirmation is dismissed', async () => {
+    const calls = { emptyTrash: vi.fn().mockResolvedValue({ ok: true }), purge: vi.fn().mockResolvedValue({ ok: true, purged: 1 }) }
+    const { useUI, confirm } = await load(false, calls)
+
+    useUI.getState().purgeAsset('a1')
+    await Promise.resolve()
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(calls.purge).not.toHaveBeenCalled()
+    expect(useUI.getState().purgeProgress).toBeNull()
   })
 
   it('sends nothing when the empty-trash confirmation is dismissed', async () => {
@@ -982,6 +996,50 @@ describe('destructive operations', () => {
     expect(toasts[0].kind).toBe('warn')
     expect(toasts[0].text).toContain('未能删除')
     expect(toasts[0].text).toContain('保留')
+  })
+
+  it('does not remove another library card with the same short id after switching tabs', async () => {
+    let resolvePurge: (value: { ok: boolean; purged: number }) => void = () => {}
+    const purge = vi.fn(() => new Promise<{ ok: boolean; purged: number }>((resolve) => {
+      resolvePurge = resolve
+    }))
+    const { useUI } = await load(false, { emptyTrash: vi.fn(), purge })
+
+    useUI.getState().purgeAsset('a1')
+    await Promise.resolve()
+    useUI.setState({
+      tabs: [
+        { id: 't1', name: 'lib', libraryId: 7 },
+        { id: 't2', name: 'other', libraryId: 8 }
+      ],
+      activeTabId: 't2',
+      assets: [{
+        id: 'a1',
+        dbId: 1,
+        libraryId: 8,
+        type: 'image',
+        format: 'JPG',
+        name: 'other',
+        sizeBytes: 1,
+        importedAt: '2026-09-05T00:00',
+        rating: 0,
+        favorite: false,
+        reviewFlag: false,
+        tags: [],
+        folders: [],
+        note: '',
+        palette: [],
+        previewUrl: '',
+        originalUrl: '',
+        absPath: ''
+      }]
+    })
+
+    resolvePurge({ ok: true, purged: 1 })
+    await vi.waitFor(() => expect(useUI.getState().purgeProgress).toBeNull())
+
+    expect(useUI.getState().assets).toHaveLength(1)
+    expect(useUI.getState().assets[0]).toMatchObject({ id: 'a1', libraryId: 8 })
   })
 })
 

@@ -16,10 +16,16 @@ export function queuePaletteRefresh(
     .filter((r) => (r.action === 'added' || r.action === 'changed') && imageRels.has(r.relPath))
     .map((r) => r.assetId)
   if (ids.length === 0) return
+  const changedIds: number[] = []
   void refreshPalettes(s.db, libraryId, s.libPath, {
     assetIds: ids,
-    onProgress: (done) => { if (done % 25 === 0) send('assets:changed', { libraryId }) }
-  }).then((count) => { if (count > 0) send('assets:changed', { libraryId }) })
+    onProgress: (_done, assetId) => {
+      changedIds.push(assetId)
+      if (changedIds.length >= 25) send('assets:changed', { libraryId, assetIds: changedIds.splice(0) })
+    }
+  }).then(() => {
+    if (changedIds.length > 0) send('assets:changed', { libraryId, assetIds: changedIds })
+  })
 }
 
 interface ThumbQueueState {

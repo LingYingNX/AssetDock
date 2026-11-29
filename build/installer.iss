@@ -1,6 +1,6 @@
 ﻿; AssetDock 安装器(Inno Setup 6,modern 风格 + 壁纸)
 #define AppName "AssetDock"
-#define AppVersion "1.1.0"
+#define AppVersion "1.2.0"
 #define AppExe "AssetDock.exe"
 
 [Setup]
@@ -10,7 +10,7 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=LingYingNX
 AppPublisherURL=https://github.com/LingYingNX/AssetDock
-VersionInfoVersion=1.1.0.0
+VersionInfoVersion=1.2.0.0
 VersionInfoProductName={#AppName}
 VersionInfoDescription=AssetDock 素材管理器 安装程序
 DefaultDirName={autopf}\{#AppName}

@@ -172,6 +172,25 @@ describe('cross-library asset transfer', () => {
     expect(assetById(sourceDb, 1, id)?.rel_path).toBe('inbox/d.jpg')
   })
 
+  it('commits files already moved before a same-library cut fails halfway', async () => {
+    const first = await seed('partial-a.jpg', 'AAA')
+    const second = await seed('partial-b.jpg', 'BBB')
+    await mkdir(join(sourceRoot, 'inbox'))
+    await rm(join(sourceRoot, 'partial-b.jpg'))
+
+    await expect(transferAssets(
+      { libraryId: 1, root: sourceRoot, db: sourceDb },
+      { libraryId: 1, root: sourceRoot, db: sourceDb },
+      [first, second],
+      'inbox',
+      true
+    )).rejects.toThrow()
+
+    expect(assetById(sourceDb, 1, first)?.rel_path).toBe('inbox/partial-a.jpg')
+    expect(assetById(sourceDb, 1, second)?.rel_path).toBe('partial-b.jpg')
+    expect(existsSync(join(sourceRoot, 'inbox', 'partial-a.jpg'))).toBe(true)
+  })
+
   it('refuses to transfer between nested library roots', async () => {
     const id = await seed('e.jpg', 'EEE')
     await mkdir(join(sourceRoot, 'nested'))

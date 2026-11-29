@@ -13,8 +13,9 @@ import { EXT_WHITELIST } from '../services/ignore'
 import { win, libRootOf } from './context'
 import {
   prepareLibrary, reconcileWhenOpened, scanLibraryContents, migrationFailures,
-  attachRootWatcher, startLibraryMaintenance, watchManager
+  attachRootWatcher, startLibraryMaintenance, watchManager, resetLibraryRuntimeState
 } from './watch'
+import { invalidateFolderList } from './folderListCache'
 
 const pickedLibraryPaths: PickedPathMap = new Map()
 
@@ -101,10 +102,19 @@ export function registerLibraryIpc(): void {
     if (!isDir) return { error: '所选文件夹不存在或不是文件夹' }
     const taken = listLibraries(db).some((l) => l.id !== libraryId && l.path.toLowerCase() === real.toLowerCase())
     if (taken) return { error: '该文件夹已绑定为其他资源库' }
-    db.prepare('UPDATE libraries SET path = ? WHERE id = ?').run(real, libraryId)
     const updated = { ...lib, path: real }
     await watchManager.close(`${libraryId}:root`)
-    ensureLibraryStorage(db, updated)
+    resetLibraryRuntimeState(libraryId)
+    db.prepare('UPDATE libraries SET path = ? WHERE id = ?').run(real, libraryId)
+    if (!ensureLibraryStorage(db, updated)) {
+      /* 新位置建不了库就退回旧登记,不能让后续扫描把数据写进全局回退库 */
+      db.prepare('UPDATE libraries SET path = ? WHERE id = ?').run(lib.path, libraryId)
+      resetLibraryRuntimeState(libraryId)
+      invalidateFolderList(libraryId)
+      if (existsSync(lib.path)) attachRootWatcher(libraryId, lib.path)
+      return { error: '新位置无法创建素材库数据库，请检查磁盘权限' }
+    }
+    invalidateFolderList(libraryId)
     attachRootWatcher(libraryId, real)
     void scanLibraryContents(libraryId)
     return { library: updated }
@@ -117,10 +127,14 @@ export function registerLibraryIpc(): void {
     if (!lib) return { error: '资源库不存在' }
     try { mkdirSync(lib.path, { recursive: true }) } catch { return { error: '无法创建文件夹，请改用「选择文件夹」' } }
     await watchManager.close(`${libraryId}:root`)
-    ensureLibraryStorage(db, lib)
+    resetLibraryRuntimeState(libraryId)
+    const storageReady = ensureLibraryStorage(db, lib)
+    invalidateFolderList(libraryId)
     attachRootWatcher(libraryId, lib.path)
     void scanLibraryContents(libraryId)
-    return { library: lib }
+    return storageReady
+      ? { library: lib }
+      : { library: lib, warning: '无法创建本地数据库，当前会话将使用全局回退数据' }
   })
 
   /* 只取消登记:不删磁盘文件,也不动目录下的 .mediahub */
@@ -132,6 +146,8 @@ export function registerLibraryIpc(): void {
     const tabs = getOpenTabs(db).filter((t) => t.libraryId !== libraryId)
     saveOpenTabs(db, tabs.map((t) => t.libraryId))
     await watchManager.close(`${libraryId}:root`)
+    resetLibraryRuntimeState(libraryId)
+    invalidateFolderList(libraryId)
     return { ok: true }
   })
 

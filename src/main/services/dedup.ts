@@ -174,10 +174,28 @@ export function groupSimilar(items: DedupKeyed[], rule: DedupRule): DedupKeyed[]
   const union = (i: number, j: number): void => {
     parent[find(i)] = find(j)
   }
+  /*
+    汉明距离 ≤ maxDistance 时,把 64 位哈希切成 maxDistance+1 段,
+    至少有一段完全相同(否则每段至少差 1 位,总距离 ≥ maxDistance+1)。
+    按段值分桶后只比同桶候选,避免整库两两比较。
+  */
+  const chunkCount = maxDistance + 1
+  const chunks: Array<[number, number]> = []
+  for (let i = 0, start = 0; i < chunkCount; i++) {
+    const length = Math.floor(16 / chunkCount) + (i < 16 % chunkCount ? 1 : 0)
+    chunks.push([start, start + length])
+    start += length
+  }
+  const buckets = chunks.map(() => new Map<string, number[]>())
   for (let i = 0; i < prepared.length; i++) {
     const a = prepared[i]
     if (a.bits < MIN_SET_BITS) continue
-    for (let j = i + 1; j < prepared.length; j++) {
+    const candidates = new Set<number>()
+    for (let c = 0; c < chunks.length; c++) {
+      const [start, end] = chunks[c]
+      for (const j of buckets[c].get(a.item.hash.slice(start, end)) ?? []) candidates.add(j)
+    }
+    for (const j of candidates) {
       const b = prepared[j]
       if (b.bits < MIN_SET_BITS) continue
       if (!distanceWithin(a.hi, a.lo, b.hi, b.lo, maxDistance)) continue
@@ -186,6 +204,13 @@ export function groupSimilar(items: DedupKeyed[], rule: DedupRule): DedupKeyed[]
       if (rule === 'strict' && a.item.color !== b.item.color) continue
       if (a.ratio != null && b.ratio != null && Math.abs(a.ratio - b.ratio) / Math.max(a.ratio, b.ratio) > ASPECT_TOLERANCE) continue
       union(i, j)
+    }
+    for (let c = 0; c < chunks.length; c++) {
+      const [start, end] = chunks[c]
+      const key = a.item.hash.slice(start, end)
+      const bucket = buckets[c].get(key)
+      if (bucket) bucket.push(i)
+      else buckets[c].set(key, [i])
     }
   }
   const groups = new Map<number, DedupKeyed[]>()

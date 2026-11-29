@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { hostToLibId, isAllowedMediaReferrer, isValidThumbFingerprint, mimeForExtension, parseRangeHeader } from '../src/main/services/media'
+import {
+  HTML_PREVIEW_CSP,
+  hostToLibId,
+  isAllowedMediaReferrer,
+  isPrivateMediaPath,
+  isValidThumbFingerprint,
+  mimeForExtension,
+  parseRangeHeader
+} from '../src/main/services/media'
 
 describe('isAllowedMediaReferrer (S0-1)', () => {
   it('allows the production file:// document', () => {
@@ -76,6 +84,28 @@ describe('isValidThumbFingerprint', () => {
     expect(isValidThumbFingerprint('../../Windows/file')).toBe(false)
     expect(isValidThumbFingerprint('fp')).toBe(false)
     expect(isValidThumbFingerprint('')).toBe(false)
+  })
+})
+
+describe('isPrivateMediaPath', () => {
+  it('rejects the library database and hidden internal paths', () => {
+    expect(isPrivateMediaPath('.mediahub/library.db')).toBe(true)
+    expect(isPrivateMediaPath('sub/.mediahub/library.db')).toBe(true)
+    expect(isPrivateMediaPath('~$draft.docx')).toBe(true)
+    expect(isPrivateMediaPath('../outside.png')).toBe(true)
+    expect(isPrivateMediaPath('a/../b.png')).toBe(true)
+  })
+
+  it('allows dots inside ordinary file names', () => {
+    expect(isPrivateMediaPath('a..b.png')).toBe(false)
+    expect(isPrivateMediaPath('folder/a.b.png')).toBe(false)
+    expect(isPrivateMediaPath('参考/图.png')).toBe(false)
+  })
+})
+
+describe('HTML preview CSP', () => {
+  it('blocks scripts from issuing network requests', () => {
+    expect(HTML_PREVIEW_CSP).toContain("connect-src 'none'")
   })
 })
 

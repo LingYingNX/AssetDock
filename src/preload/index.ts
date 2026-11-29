@@ -33,9 +33,9 @@ const api = {
     open: (libraryId: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('library:open', libraryId),
     list: (): Promise<{ id: number; name: string; path: string; exists: boolean }[]> => ipcRenderer.invoke('library:list'),
     takeMigrationFailures: (): Promise<{ names: string[] }> => ipcRenderer.invoke('library:takeMigrationFailures'),
-    relocate: (libraryId: number, path: string): Promise<{ library: { id: number; name: string; path: string } } | { error: string }> =>
+    relocate: (libraryId: number, path: string): Promise<{ library: { id: number; name: string; path: string }; warning?: string } | { error: string }> =>
       ipcRenderer.invoke('library:relocate', libraryId, path),
-    ensureFolder: (libraryId: number): Promise<{ library: { id: number; name: string; path: string } } | { error: string }> =>
+    ensureFolder: (libraryId: number): Promise<{ library: { id: number; name: string; path: string }; warning?: string } | { error: string }> =>
       ipcRenderer.invoke('library:ensureFolder', libraryId),
     remove: (libraryId: number): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('library:remove', libraryId),
     importEagle: (libraryId: number, folderPath: string): Promise<{ imported: number; multiFolderAssets: number } | { error: string }> =>
@@ -77,7 +77,7 @@ const api = {
       ipcRenderer.invoke('assets:rows', libraryId, ids),
     update: (libraryId: number, id: number, patch: Record<string, unknown>): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('assets:update', libraryId, id, patch),
-    trash: (libraryId: number, ids: number[]): Promise<{ trashed: number; failed: number }> =>
+    trash: (libraryId: number, ids: number[]): Promise<{ trashed: number; failed: number; trashedIds?: number[] }> =>
       ipcRenderer.invoke('assets:trash', libraryId, ids),
     preparePreview: (libraryId: number, id: number, options?: { force?: boolean }): Promise<
       | { kind: 'native' }

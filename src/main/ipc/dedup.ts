@@ -49,7 +49,6 @@ async function computeHashes(
   rule: DedupRule,
   onProgress: (done: number, total: number, cached: number) => void
 ): Promise<{ items: DedupKeyed[]; cached: number }> {
-  const update = s.db.prepare('UPDATE assets SET phash = ? WHERE id = ?')
   const pending = rows.filter((row) => {
     const stored = splitStoredHash(row.phash)
     if (stored.fp !== row.fingerprint || !stored.hash) return true
@@ -61,6 +60,7 @@ async function computeHashes(
   let done = 0
   let cursor = 0
   const computed = new Map<number, { hash: string; color?: string }>()
+  const toStore = new Map<number, string>()
   onProgress(0, workTotal, cached)
   const worker = async (): Promise<void> => {
     while (cursor < pending.length) {
@@ -81,14 +81,21 @@ async function computeHashes(
         }
       }
       if (probe) {
-        update.run(`${row.fingerprint}:${probe.hash}${probe.color ? `:${probe.color}` : ''}`, row.id)
         computed.set(row.id, probe)
+        toStore.set(row.id, `${row.fingerprint}:${probe.hash}${probe.color ? `:${probe.color}` : ''}`)
       }
       done++
       onProgress(done, workTotal, cached)
     }
   }
   await Promise.all(Array.from({ length: Math.min(HASH_WORKERS, Math.max(1, pending.length)) }, worker))
+  /* 一次事务写回本轮哈希;逐张 autocommit 会把首次扫描拖成几千次 fsync */
+  if (toStore.size > 0) {
+    const update = s.db.prepare('UPDATE assets SET phash = ? WHERE id = ?')
+    s.db.transaction(() => {
+      for (const [id, value] of toStore) update.run(value, id)
+    })()
+  }
   /* 本轮新算的优先(本地行对象的 phash 还是旧值);已存哈希要求前缀即当前指纹,
      对不上且本轮没算出来(解码失败)的行不参与比对 */
   return { items: rows.flatMap((row) => {

@@ -87,12 +87,17 @@ export async function removeFileAndPrune(path: string, stopRoot: string): Promis
  */
 export async function collectOrphanFingerprintFiles(root: string, live: ReadonlySet<string>): Promise<number> {
   let removed = 0
+  const doomed: string[] = []
   for (const name of await readdir(root).catch(() => [] as string[])) {
     if (name.startsWith('tmp-') || name.includes('.tmp-')) continue
     const fingerprint = name.replace(/-\d+\.jpg$/i, '').replace(/\.[a-z0-9]+$/i, '')
-    if (live.has(fingerprint)) continue
-    await rm(join(root, name), { recursive: true, force: true }).catch(() => undefined)
-    removed++
+    if (!live.has(fingerprint)) doomed.push(name)
+  }
+  for (let i = 0; i < doomed.length; i += 16) {
+    await Promise.all(doomed.slice(i, i + 16).map((name) =>
+      rm(join(root, name), { recursive: true, force: true }).catch(() => undefined)
+    ))
+    removed += Math.min(16, doomed.length - i)
   }
   return removed
 }

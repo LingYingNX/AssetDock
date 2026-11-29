@@ -1,6 +1,6 @@
 {
   "name": "assetdock",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "AssetDock 素材管理器",
   "productName": "AssetDock",
   "main": "./out/main/index.js",

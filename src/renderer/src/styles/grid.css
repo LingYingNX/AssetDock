@@ -17,8 +17,9 @@
 .v-list .card{margin:0;padding:6px 14px;border:0;border-radius:0;box-shadow:none}
 .v-list .card:hover{background:var(--bg2);box-shadow:none}
 /* 焦点只用 1px 内描边:全局 :focus-visible 的 2px 外框会跟蓝框叠成两圈 */
-.v-list .card:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--acc-line)}
-.v-list .card.is-selected:focus-visible{outline:none}
+.v-list .card:has(.card-hit:focus-visible){outline:none;box-shadow:inset 0 0 0 1px var(--acc-line)}
+.v-list .card.is-selected:has(.card-hit:focus-visible){outline:none}
+.v-list .card-hit:focus-visible{outline:none}
 /* 相邻选中行的共享边只由下面那行画:两圈各 1.5px 会在接缝处叠成 3px */
 .v-list .card.is-selected{box-shadow:inset 1.5px 0 0 var(--acc),inset -1.5px 0 0 var(--acc),inset 0 1.5px 0 var(--acc)}
 .v-list .card.is-selected.sel-end{box-shadow:inset 1.5px 0 0 var(--acc),inset -1.5px 0 0 var(--acc),inset 0 1.5px 0 var(--acc),inset 0 -1.5px 0 var(--acc)}
@@ -58,6 +59,9 @@
 /* 卡片是第三层容器:悬停只换描边 + 投影,不再只换一圈描边色。网格里十几张卡并排,
    只变边框的话整屏都在闪,却看不出「鼠标停在哪张」 */
 .card{break-inside:avoid;margin-bottom:10px;border:1px solid var(--card-line);border-radius:4px;overflow:hidden;cursor:pointer;position:relative;box-shadow:0 1px 2px rgba(10,20,40,.05);transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-base) var(--ease-out)}
+/* 卡片本体仍接鼠标拖拽/点击；这层透明按钮只承接键盘与读屏语义 */
+.card-hit{position:absolute;inset:0;z-index:1;padding:0;border:0;border-radius:inherit;background:transparent;pointer-events:none}
+.card-hit:focus-visible{outline:2px solid var(--acc);outline-offset:-2px;border-radius:inherit}
 .v-grid .card{margin-bottom:0}
 .card:hover{border-color:var(--ctl-line-hover);box-shadow:0 6px 16px -8px rgba(10,20,40,.35)}
 .thumb{position:relative;width:100%;aspect-ratio:var(--ar,4/3);background:var(--bg3);overflow:hidden}
@@ -97,7 +101,8 @@
    颜色走 border(180ms 才到),同一状态的两半在两个时间点到齐,才把描边挪到 box-shadow。
    现在两者同属 border-color 过渡,那条理由不再成立。 */
 .card.is-selected{border-color:var(--acc);outline:none;box-shadow:0 0 0 1px var(--acc)}
-.card.is-selected:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.card.is-selected:has(.card-hit:focus-visible){outline:2px solid var(--acc);outline-offset:2px}
+.card.is-selected:has(.card-hit:focus-visible) .card-hit:focus-visible{outline:none}
 .marquee{position:fixed;z-index:60;border:1px solid var(--acc);background:rgba(10,132,255,.16);pointer-events:none;transition:opacity 90ms var(--ease-out);@starting-style{opacity:0}}
 .asset-drag-preview{position:fixed;left:-10000px;top:-10000px;z-index:-1;width:44px;height:36px;display:flex;align-items:center;justify-content:center;gap:4px;border:1px solid rgba(255,255,255,.9);border-radius:var(--r-sm);background:rgba(20,40,70,.86);color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:var(--fs-cap)}
 .asset-drag-icon{position:relative;width:17px;height:13px;border:1.5px solid currentColor;border-radius:2px}

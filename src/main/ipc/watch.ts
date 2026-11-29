@@ -25,20 +25,25 @@ import { errorCode, runtimeLog } from '../services/runtimeLog'
 
 class WatchManager {
   private watchers = new Map<string, FSWatcher>()
+  private releases = new Map<string, () => void>()
 
   get(key: string): FSWatcher | undefined {
     return this.watchers.get(key)
   }
 
-  set(key: string, w: FSWatcher): void {
+  set(key: string, w: FSWatcher, release?: () => void): void {
     this.watchers.set(key, w)
+    if (release) this.releases.set(key, release)
+    else this.releases.delete(key)
   }
 
   async close(key: string): Promise<void> {
     const w = this.watchers.get(key)
-    if (!w) return
+    const release = this.releases.get(key)
     this.watchers.delete(key)
-    await w.close().catch(() => undefined)
+    this.releases.delete(key)
+    if (w) await w.close().catch(() => undefined)
+    release?.()
   }
 }
 
@@ -126,15 +131,21 @@ export function attachRootWatcher(libraryId: number, root: string): void {
   if (watchManager.get(key)) return
   const s = scopeFor(libraryId)
   if (!s) return
-  // watcher 长期持有库 db 回调,占用计数不释放:该库句柄在应用生命周期内常驻,
-  // 引用计数保证它不被 LRU 驱逐(误关会击穿后续文件事件回调)
-  const w = watchLibrary(
-    s.db,
-    libraryId,
-    root,
-    rootCallbacks(libraryId, () => s.db)
-  )
-  watchManager.set(key, w)
+  // watcher 在存活期间长期持有库 db 回调,引用计数保证句柄不被 LRU 驱逐;
+  // close 时由 WatchManager 释放,移除/重定位后不再留下无法回收的句柄。
+  try {
+    const w = watchLibrary(
+      s.db,
+      libraryId,
+      root,
+      rootCallbacks(libraryId, () => s.db)
+    )
+    // close 时释放本次 scopeFor 的引用,否则移除/重定位后句柄永远无法被 LRU 收回
+    watchManager.set(key, w, () => releaseScope(s))
+  } catch (error) {
+    releaseScope(s)
+    throw error
+  }
 }
 
 export async function scanLibraryContents(libraryId: number): Promise<void> {
@@ -186,6 +197,9 @@ const THUMB_WARMUP_DELAY_MS = 15000
 
 /** 启动对账：静默重扫资源库根目录，幂等更新新增与缺失素材。 */
 async function reconcileRoot(libraryId: number, root: string): Promise<void> {
+  const current = getLibrary(getDb(), libraryId)
+  /* 延迟对账期间库可能被移除/重定位;路径不符时不能把旧根的素材写进新库 */
+  if (!current || current.path !== root) return
   const s = scopeFor(libraryId)
   if (!s) return
   try {
@@ -279,10 +293,14 @@ async function enrichMissingPalette(libraryId: number): Promise<void> {
   const s = scopeFor(libraryId)
   if (!s) return
   try {
-    const count = await refreshPalettes(s.db, libraryId, s.libPath, {
-      onProgress: (done) => { if (done % 50 === 0) send('assets:changed', { libraryId }) }
+    const changedIds: number[] = []
+    await refreshPalettes(s.db, libraryId, s.libPath, {
+      onProgress: (_done, assetId) => {
+        changedIds.push(assetId)
+        if (changedIds.length >= 50) send('assets:changed', { libraryId, assetIds: changedIds.splice(0) })
+      }
     })
-    if (count > 0) send('assets:changed', { libraryId })
+    if (changedIds.length > 0) send('assets:changed', { libraryId, assetIds: changedIds })
   } finally {
     releaseScope(s)
   }
@@ -313,6 +331,18 @@ export function prepareLibrary(libraryId: number): boolean {
 const STARTUP_AT = Date.now()
 const maintenanceStarted = new Set<number>()
 const maintenanceTimers = new Map<number, NodeJS.Timeout>()
+
+/** 库被移除/重定位后清掉 id 级缓存,避免复用同一 id 时命中旧库的迁移与维护状态。 */
+export function resetLibraryRuntimeState(libraryId: number): void {
+  preparedLibraries.delete(libraryId)
+  reconciledLibraries.delete(libraryId)
+  maintenanceStarted.delete(libraryId)
+  const timer = maintenanceTimers.get(libraryId)
+  if (timer) {
+    clearTimeout(timer)
+    maintenanceTimers.delete(libraryId)
+  }
+}
 
 function runLibraryMaintenance(libraryId: number): void {
   const lib = getLibrary(getDb(), libraryId)

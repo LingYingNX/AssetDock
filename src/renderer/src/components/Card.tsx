@@ -133,7 +133,6 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
       ref={cardRef}
       className={cardCls}
       data-asset-id={a.id}
-      tabIndex={0}
       draggable={canMove}
       onDragStart={(e) => {
         if (!canMove) {
@@ -172,8 +171,6 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
         dragPreviewRef.current?.remove()
         dragPreviewRef.current = null
       }}
-      aria-label={`${a.name}.${a.format.toLowerCase()}${selected ? '，已选中' : ''}`}
-      aria-keyshortcuts="Enter Space Shift+F10"
       onClick={(e) => {
         // 无修饰键单选，Shift 区间，Ctrl/Cmd 逐张 toggle
         clickCard(a.id, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, order: selectionOrder })
@@ -182,27 +179,6 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
         openLightbox(a.id)
       }}
       onFocus={() => setFocusedCard(a.id)}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          e.stopPropagation()
-          openLightbox(a.id)
-          return
-        }
-        if (e.key === ' ') {
-          e.preventDefault()
-          e.stopPropagation()
-          selectOnly(a.id)
-          return
-        }
-        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-          e.preventDefault()
-          e.stopPropagation()
-          const rect = e.currentTarget.getBoundingClientRect()
-          setCtxMenu({ x: rect.left + 12, y: rect.top + 12, assetId: a.id })
-        }
-      }}
       onContextMenu={(e) => {
         e.preventDefault()
         // 右键先选中被点的素材：已在选区内则保留整组(菜单仍作用于整组)，
@@ -211,6 +187,31 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
         setCtxMenu({ x: e.clientX, y: e.clientY, assetId: a.id })
       }}
     >
+      <button
+        type="button"
+        className="card-hit"
+        aria-label={`选择 ${a.name}.${a.format.toLowerCase()}`}
+        aria-pressed={selected}
+        aria-keyshortcuts="Enter Space Shift+F10"
+        onClick={(e) => {
+          e.stopPropagation()
+          clickCard(a.id, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, order: selectionOrder })
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            e.stopPropagation()
+            openLightbox(a.id)
+            return
+          }
+          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            e.preventDefault()
+            e.stopPropagation()
+            const rect = e.currentTarget.getBoundingClientRect()
+            setCtxMenu({ x: rect.left + 12, y: rect.top + 12, assetId: a.id })
+          }
+        }}
+      />
       <div
         className={`thumb${a.thumbClass ? ` ${a.thumbClass}` : ''}${ultraWide ? ' uw' : ''}${ultraTall ? ' uh' : ''}`}
         style={ar ? ({ ['--ar' as string]: ar } as React.CSSProperties) : undefined}
@@ -295,6 +296,8 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
             {renaming && activeId === a.id ? (
               <input
                 className="name-input"
+                aria-label={`重命名 ${a.name}`}
+                name="asset-name"
                 defaultValue={a.name}
                 autoComplete="off"
                 spellCheck={false}
