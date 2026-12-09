@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { closeAllLibHandles, openLibDb } from '../src/main/services/libraryDb'
-import { addTag, assetById, updateAsset, upsertScanned } from '../src/main/services/store'
+import { addTag, assetById, clearTags, updateAsset, upsertScanned } from '../src/main/services/store'
 
 const roots: string[] = []
 
@@ -13,6 +13,24 @@ afterEach(async () => {
 })
 
 describe('shared metadata for expanded formats', () => {
+  it('clears tags for one asset without touching others', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mediahub-clear-tags-'))
+    roots.push(root)
+    const db = openLibDb(root)
+    const inserted = upsertScanned(db, 1, [
+      { relPath: 'a.png', name: 'a', type: 'image', format: 'PNG', sizeBytes: 10, mtimeMs: 1, fingerprint: 'a' },
+      { relPath: 'b.png', name: 'b', type: 'image', format: 'PNG', sizeBytes: 20, mtimeMs: 1, fingerprint: 'b' }
+    ])
+    addTag(db, 1, inserted[0].assetId, '标签一')
+    addTag(db, 1, inserted[0].assetId, '标签二')
+    addTag(db, 1, inserted[1].assetId, '保留')
+
+    expect(clearTags(db, 1, inserted[0].assetId)).toBe(true)
+    expect(assetById(db, 1, inserted[0].assetId)?.tags).toEqual([])
+    expect(assetById(db, 1, inserted[1].assetId)?.tags).toEqual([{ name: '保留', color: expect.any(String) }])
+    db.close()
+  })
+
   it('persists rating, tags, source, note, favorite and trash across restart', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mediahub-expanded-meta-'))
     roots.push(root)

@@ -20,6 +20,7 @@ export function Inspector(): React.JSX.Element {
   const toggleFavorite = useUI((s) => s.toggleFavorite)
   const addTag = useUI((s) => s.addTag)
   const removeTag = useUI((s) => s.removeTag)
+  const clearTags = useUI((s) => s.clearTags)
   const setNote = useUI((s) => s.setNote)
   const setSourceUrl = useUI((s) => s.setSourceUrl)
   const [tagInput, setTagInput] = useState('')
@@ -134,7 +135,18 @@ export function Inspector(): React.JSX.Element {
         ) : null}
 
         <div className="insp-sec">
-          <div className="insp-h"><Icon name="tag" />标签</div>
+          <div className="insp-h">
+            <Icon name="tag" />标签
+            <button
+              type="button"
+              className="insp-clear-tags"
+              disabled={a.tags.length === 0}
+              onClick={() => clearTags(a.id)}
+              title="清空标签"
+            >
+              清空标签
+            </button>
+          </div>
           <div className="tags">
             {a.tags.map((t) => (
               <span key={t.name} className="tag">

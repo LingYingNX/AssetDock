@@ -1,7 +1,29 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AssetImportResponse, AssetListResponse, AssetListPage, AssetRowsResponse, DedupRule, DedupScanResult, EventChannelMap, FolderListResponse } from '../shared/types'
+import type { AssetImportResponse, AssetListResponse, AssetListPage, AssetRowsResponse, DedupRule, DedupScanResult, EventChannelMap, FolderListResponse, InferTagsResult } from '../shared/types'
 import type { DocumentPreview } from '../shared/types'
 import type { UpdateCheckResult } from '../shared/appUpdate'
+import type {
+  ModelListInput,
+  ModelListResult,
+  ModelSettingsInput,
+  ModelSettingsSaveResult,
+  ModelSettingsView,
+  ModelTestInput,
+  ModelTestResult
+} from '../shared/modelSettings'
+import type {
+  LocalModelActionResult,
+  LocalModelId,
+  LocalModelsDefault,
+  LocalModelsView,
+  LocalModelsViewResult,
+  LocalModelSource
+} from '../shared/localModels'
+import type {
+  LocalInferenceActionResult,
+  LocalInferenceCancelResult,
+  LocalInferenceRuntimeView
+} from '../shared/localInference'
 
 const api = {
   minimize: (): void => {
@@ -16,7 +38,6 @@ const api = {
   showInFolder: (p: string): void => {
     ipcRenderer.send('shell:show-in-folder', p)
   },
-
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('dialog:pickFolder'),
   pickFile: (): Promise<string | null> => ipcRenderer.invoke('dialog:pickFile'),
   pickAssetFiles: (): Promise<string[]> => ipcRenderer.invoke('dialog:pickAssetFiles'),
@@ -106,6 +127,10 @@ const api = {
       ipcRenderer.invoke('assets:addTag', libraryId, id, name),
     removeTag: (libraryId: number, id: number, name: string): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('assets:removeTag', libraryId, id, name),
+    clearTags: (libraryId: number, id: number): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke('assets:clearTags', libraryId, id),
+    inferTags: (libraryId: number, id: number): Promise<InferTagsResult> =>
+      ipcRenderer.invoke('assets:inferTags', libraryId, id),
     emptyTrash: (libraryId: number): Promise<{ ok: boolean; purged: number; failed: number }> => ipcRenderer.invoke('assets:emptyTrash', libraryId),
     purge: (libraryId: number, ids: number[]): Promise<{ ok: boolean; purged: number; failed: number }> => ipcRenderer.invoke('assets:purge', libraryId, ids),
     readText: (libraryId: number, id: number): Promise<{ text: string; sizeBytes: number } | { error: string }> => ipcRenderer.invoke('assets:readText', libraryId, id),
@@ -133,6 +158,34 @@ const api = {
   state: {
     get: (key: string): Promise<string | null> => ipcRenderer.invoke('state:get', key),
     set: (key: string, value: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('state:set', key, value)
+  },
+
+  modelSettings: {
+    get: (): Promise<ModelSettingsView> => ipcRenderer.invoke('modelSettings:get'),
+    save: (input: ModelSettingsInput): Promise<ModelSettingsSaveResult> => ipcRenderer.invoke('modelSettings:save', input),
+    clearKey: (): Promise<ModelSettingsSaveResult> => ipcRenderer.invoke('modelSettings:clearKey'),
+    setTagWeight: (value: number): Promise<ModelSettingsView> => ipcRenderer.invoke('modelSettings:setTagWeight', value),
+    listModels: (input: ModelListInput): Promise<ModelListResult> => ipcRenderer.invoke('modelSettings:listModels', input),
+    test: (input: ModelTestInput): Promise<ModelTestResult> => ipcRenderer.invoke('modelSettings:test', input)
+  },
+
+  localModels: {
+    get: (): Promise<LocalModelsView> => ipcRenderer.invoke('localModels:get'),
+    download: (id: LocalModelId): Promise<LocalModelActionResult> => ipcRenderer.invoke('localModels:download', id),
+    cancel: (id: LocalModelId): Promise<LocalModelActionResult> => ipcRenderer.invoke('localModels:cancel', id),
+    setDefault: (value: LocalModelsDefault): Promise<LocalModelsViewResult> =>
+      ipcRenderer.invoke('localModels:setDefault', value),
+    setSource: (value: LocalModelSource): Promise<LocalModelsViewResult> =>
+      ipcRenderer.invoke('localModels:setSource', value),
+    pickDir: (): Promise<LocalModelsViewResult> => ipcRenderer.invoke('localModels:pickDir'),
+    openDir: (): Promise<LocalModelActionResult> => ipcRenderer.invoke('localModels:openDir')
+  },
+
+  localInference: {
+    get: (): Promise<LocalInferenceRuntimeView> => ipcRenderer.invoke('localInference:get'),
+    install: (): Promise<LocalInferenceActionResult> => ipcRenderer.invoke('localInference:install'),
+    cancel: (): Promise<LocalInferenceCancelResult> => ipcRenderer.invoke('localInference:cancel'),
+    openDir: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('localInference:openDir')
   },
 
   app: {

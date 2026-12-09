@@ -40,6 +40,43 @@ export const BUILT_IN_SHELL = `<div class="container">
   <a class="link" href="#">链接</a>
 </div>`
 
+/**
+ * Tailwind 类 CSS 的演示骨架。
+ *
+ * 现代组件站导出的 CSS 往往是整包 Tailwind：选择器全是 `.flex`、`.p-4` 这类工具类，
+ * 固定语义类名命中不了，裸 HTML 只剩黑字。这里同时挂语义类与常用工具类，
+ * 让标题、卡片、按钮、表单、列表与加载器至少按工具类排出一块完整外观。
+ */
+export const TAILWIND_SHELL = `<div class="container mx-auto flex max-w-xl flex-col gap-4 p-6">
+  <h1 class="text-2xl font-bold">标题 Heading</h1>
+  <p class="text-sm">正文段落,用于检查字体、行高与颜色。</p>
+  <div class="card box flex flex-col gap-3 rounded-lg border bg-white p-4 shadow-sm">
+    <span class="badge w-fit rounded-full bg-muted px-2 py-1 text-xs">徽章</span>
+    <h2 class="title text-lg font-semibold">卡片标题</h2>
+    <p class="text text-sm">卡片描述文本,承载次级信息。</p>
+    <button class="btn button rounded-md bg-muted px-4 py-2 text-sm">按钮</button>
+    <button class="btn button secondary rounded-md border px-4 py-2 text-sm" disabled>禁用</button>
+  </div>
+  <div class="row flex items-center gap-2">
+    <input class="input flex-1 rounded-md border px-3 py-2 text-sm" type="text" placeholder="输入框" />
+    <label class="toggle switch flex items-center gap-2 text-sm"><input type="checkbox" checked /><span>开关</span></label>
+  </div>
+  <ul class="list flex flex-col gap-1 text-sm">
+    <li class="item rounded-md bg-muted px-3 py-2">列表项一</li>
+    <li class="item rounded-md bg-muted px-3 py-2">列表项二</li>
+  </ul>
+  <table class="table w-full border-collapse text-sm">
+    <thead><tr><th class="border-b px-2 py-1 text-left">表头</th><th class="border-b px-2 py-1 text-left">数值</th></tr></thead>
+    <tbody><tr><td class="border-b px-2 py-1">单元</td><td class="border-b px-2 py-1">42</td></tr></tbody>
+  </table>
+  <div class="loader flex items-center gap-1">
+    <span class="h-2 w-2 rounded-full bg-muted"></span>
+    <span class="h-2 w-2 rounded-full bg-muted"></span>
+    <span class="h-2 w-2 rounded-full bg-muted"></span>
+  </div>
+  <a class="link text-sm underline" href="#">链接</a>
+</div>`
+
 /** 去掉骨架里的脚本:预览不允许执行任何脚本(sandbox 之外的第二道防线) */
 export function stripScripts(html: string): string {
   return html
@@ -229,8 +266,13 @@ export function shellFromCss(cssText: string): string {
   return html.trim()
 }
 
+function looksLikeTailwind(cssText: string): boolean {
+  return /@layer\s+utilities/i.test(cssText) || cssText.includes('--tw-') || /(?:^|[}\s])\.flex\s*\{/.test(cssText)
+}
+
 /** 没有同名 HTML 骨架时的兜底:先按 CSS 反推,再垫一层通用演示骨架 */
-function fallbackShell(cssText: string): string {
+export function defaultShell(cssText: string): string {
+  if (looksLikeTailwind(cssText)) return TAILWIND_SHELL
   const derived = shellFromCss(cssText)
   return derived ? `${derived}\n${BUILT_IN_SHELL}` : BUILT_IN_SHELL
 }
@@ -269,7 +311,7 @@ const BASE_STYLE =
  * - 一律剥离脚本并注入 CSP,预览不产生任何外部请求。
  */
 export function buildPreviewHtml(cssText: string, shellHtml?: string | null): string {
-  const shell = (shellHtml ?? '').trim() || fallbackShell(cssText)
+  const shell = (shellHtml ?? '').trim() || defaultShell(cssText)
   const head =
     `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">` +
     `<style>${BASE_STYLE}</style>` +

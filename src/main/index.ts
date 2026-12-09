@@ -13,6 +13,7 @@ import { registerMediaProtocol } from './services/media'
 import { listLibraries, getAppState, setAppState } from './services/store'
 import { resolveWithinAnyLibrary } from './services/libResolve'
 import { checkForUpdate, downloadUpdate, updateCacheDir } from './services/appUpdate'
+import { stopLocalInferenceOnQuit } from './services/localInference'
 import { send } from './events'
 import { drainRuntimeLog, errorCode, initRuntimeLog, runtimeLog } from './services/runtimeLog'
 
@@ -215,7 +216,13 @@ function createWindow(): void {
   // 窗口已隐藏到托盘:托盘菜单、托盘单击或再次启动都能唤回(见 second-instance)。
   // 真正退出走 app.quit 标记。
   let quitting = false
-  app.on('before-quit', () => { quitting = true; destroyTrayMenu(); tray?.destroy(); tray = null })
+  app.on('before-quit', () => {
+    quitting = true
+    destroyTrayMenu()
+    tray?.destroy()
+    tray = null
+    stopLocalInferenceOnQuit()
+  })
   win.on('close', (event) => {
     if (persistTimer) clearTimeout(persistTimer)
     persistWindowState(win)

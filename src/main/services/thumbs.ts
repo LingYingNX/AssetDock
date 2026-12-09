@@ -3,14 +3,13 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { fileExists, writeFileAtomically } from './cacheFiles'
 import { formatSpec, type AssetFormat } from '../../shared/formats'
-import { THUMB_CACHE_VERSION, THUMB_SIZE } from '../../shared/thumbnailConfig'
+import { CSS_SHELL_VERSION, DOCUMENT_RENDERER_VERSION, THUMB_CACHE_VERSION, THUMB_SIZE } from '../../shared/thumbnailConfig'
 import {
   createThumbnailJpeg,
   ThumbnailDecodeError,
   type ThumbnailFailureKind
 } from './thumbnailDecoder'
 import { ensureBlendPreview, ExternalPreviewError } from './externalPreview'
-import { DOCUMENT_RENDERER_VERSION } from '../../shared/thumbnailConfig'
 import { sharpTask } from './sharpInput'
 
 /**
@@ -35,8 +34,9 @@ const MISSING_TOOL_RETRY_MS = 60_000
  * ——骨架改了而素材没改时指纹不变,旧封面会一直留着。把这个版本写进清单条目,
  * 改渲染逻辑时递增,存量 CSS 封面即按新骨架重建(位图不受影响)。
  */
-export const SHELL_VERSION = 2
-export const SVG_THUMB_RENDERER = 2
+export const SHELL_VERSION = CSS_SHELL_VERSION
+/** 3: 字体 SVG 改为字形网格，不再落到 sharp 的坏尺寸占位。 */
+export const SVG_THUMB_RENDERER = 3
 export const MODEL_THUMB_RENDERER = 1
 
 export interface ThumbEntry {

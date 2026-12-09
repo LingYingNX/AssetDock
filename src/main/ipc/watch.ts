@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { scanLibrary } from '../services/scan'
 import type { ScanEntry, ScanUpsertResult } from '../services/store'
 import { probeVideo } from '../services/videoMeta'
 import { refreshPalettes } from '../services/palette'
 import {
-  setAssetMissing, getAppState, getLibrary, getOpenTabs, updateAsset, upsertScanned
+  deleteLiveAssetsByIds, setAssetMissing, getAppState, getLibrary, getOpenTabs, updateAsset, upsertScanned
 } from '../services/store'
 import { adoptLibraryRows, hasLibDb, migrateLibrary } from '../services/libraryDb'
 import { collectOrphanThumbs, pruneMissingThumbs } from '../services/thumbs'
@@ -200,14 +201,16 @@ async function reconcileRoot(libraryId: number, root: string): Promise<void> {
   const current = getLibrary(getDb(), libraryId)
   /* 延迟对账期间库可能被移除/重定位;路径不符时不能把旧根的素材写进新库 */
   if (!current || current.path !== root) return
+  /* 根目录本身不可用(移动盘未挂载、网络盘离线)时不能把整库当成外部删除 */
+  if (!existsSync(root)) return
   const s = scopeFor(libraryId)
   if (!s) return
   try {
     // 对账只需要发现新增/变化/缺失;未变文件只 stat,不再逐个读 64KB 算指纹、跑 sharp 探测。
     // 否则每次启动都是全库重扫,在机械盘上会把首屏数据请求拖到几十秒。
     const knownRows = s.db
-      .prepare('SELECT id, rel_path, size_bytes, mtime_ms, fingerprint FROM assets WHERE library_id = ? AND missing = 0')
-      .all(libraryId) as { id: number; rel_path: string; size_bytes: number; mtime_ms: number; fingerprint: string }[]
+      .prepare('SELECT id, rel_path, size_bytes, mtime_ms, fingerprint, missing FROM assets WHERE library_id = ? AND deleted_at IS NULL')
+      .all(libraryId) as { id: number; rel_path: string; size_bytes: number; mtime_ms: number; fingerprint: string; missing: number }[]
     const known = new Map(knownRows.map((row) => [
       row.rel_path,
       { sizeBytes: row.size_bytes, mtimeMs: row.mtime_ms, fingerprint: row.fingerprint }
@@ -225,12 +228,37 @@ async function reconcileRoot(libraryId: number, root: string): Promise<void> {
       }
     }
     const onDisk = new Set(entries.map((entry) => entry.relPath))
-    for (const k of knownRows) {
-      if (onDisk.has(k.rel_path)) continue
-      if (setAssetMissing(s.db, libraryId, k.rel_path, true)) {
-        changed++
-        changedIds.push(k.id)
+    const notOnDisk = knownRows.filter((row) => !onDisk.has(row.rel_path))
+    const trulyMissing: typeof knownRows = []
+    /* 扫描失败但 stat 仍能摸到的文件绝不删；只有 ENOENT 才按外部删除处理。 */
+    for (let i = 0; i < notOnDisk.length; i += 32) {
+      const batch = notOnDisk.slice(i, i + 32)
+      const checks = await Promise.all(batch.map(async (row) => {
+        const error = await stat(absPathFor(s, row.rel_path))
+          .then(() => null, (reason: NodeJS.ErrnoException) => reason)
+        return error?.code === 'ENOENT' ? row : null
+      }))
+      for (const [index, row] of checks.entries()) {
+        if (row) {
+          trulyMissing.push(row)
+        } else {
+          const kept = batch[index]
+          if (!kept.missing && setAssetMissing(s.db, libraryId, kept.rel_path, true)) {
+            changed++
+            changedIds.push(kept.id)
+          }
+        }
       }
+    }
+    const deletedFingerprints: string[] = []
+    if (trulyMissing.length > 0) {
+      deleteLiveAssetsByIds(s.db, libraryId, trulyMissing.map((row) => row.id))
+      for (const row of trulyMissing) {
+        changed++
+        changedIds.push(row.id)
+        deletedFingerprints.push(row.fingerprint)
+      }
+      runtimeLog('assets-reconcile-deleted', { libraryId, deleted: trulyMissing.length })
     }
     if (changed > 0) {
       queueThumbWarmup(libraryId)
@@ -239,6 +267,19 @@ async function reconcileRoot(libraryId: number, root: string): Promise<void> {
       // 变化面很大时(首次扫描/整库搬迁)一次拉几千行不如整表重发,仍退回全量。
       if (changedIds.length > 500) send('assets:changed', { libraryId })
       else send('assets:changed', { libraryId, assetIds: changedIds })
+    }
+    if (deletedFingerprints.length > 0) {
+      const live = new Set(
+        (s.db.prepare('SELECT fingerprint FROM assets WHERE library_id = ? AND deleted_at IS NULL')
+          .all(libraryId) as { fingerprint: string }[]).map((row) => row.fingerprint)
+      )
+      await Promise.all([
+        collectOrphanThumbs(s.libPath, live),
+        collectOrphanDocumentPreviews(s.libPath, live),
+        collectOrphanAiPreviews(s.libPath, live),
+        collectOrphanImagePreviews(s.libPath, live),
+        collectOrphanTranscodes(s.libPath, live)
+      ]).catch(() => undefined)
     }
     // 对账会补上监听空档期的目录变化:缓存一律作废,下次读树重新遍历
     invalidateFolderList(libraryId)
@@ -257,6 +298,7 @@ export function reconcileWhenOpened(libraryId: number): void {
   // 原先每次切换标签页都全库 stat,27k 素材会把文件夹树拖到秒级才出现;
   // 每个库每次启动只补一次关闭期间的差异,并且等首屏读盘完成后再跑。
   const timer = setTimeout(() => {
+    if (!autoSyncEnabled()) return
     void reconcileRoot(libraryId, root)
   }, RECONCILE_DELAY_MS)
   timer.unref?.()

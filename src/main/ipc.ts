@@ -13,11 +13,17 @@
 import { registerLibraryIpc } from './ipc/libraries'
 import { registerAssetsIpc } from './ipc/assets'
 import { registerDedupIpc } from './ipc/dedup'
+import { registerModelSettingsIpc } from './ipc/modelSettings'
+import { registerLocalModelsIpc } from './ipc/localModels'
+import { registerLocalInferenceIpc } from './ipc/localInference'
 
 export function registerIpc(): void {
   registerLibraryIpc()
   registerAssetsIpc()
   registerDedupIpc()
+  registerModelSettingsIpc()
+  registerLocalModelsIpc()
+  registerLocalInferenceIpc()
 }
 
 export { attachWatchersFor } from './ipc/watch'

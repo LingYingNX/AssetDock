@@ -4,6 +4,7 @@ import { useUI } from '../store/ui'
 import { Icon } from './Icons'
 import { applyTheme, parseTheme, THEME_OPTIONS, writeMirroredTheme, type ThemeMode } from '../data/theme'
 import type { UpdateCheckResult, UpdateDownloadProgress } from '../../../shared/appUpdate'
+import { ModelSettingsPane } from './ModelSettingsPane'
 
 type CloseAction = 'minimize' | 'quit'
 type PreferenceState = {
@@ -25,12 +26,12 @@ const DEFAULT_PREFERENCES: PreferenceState = {
   cinema4dPath: ''
 }
 
-type SectionKey = 'general' | 'library' | 'media' | 'shortcuts' | 'about'
+type SectionKey = 'general' | 'library' | 'model' | 'shortcuts' | 'about'
 
 const SECTIONS: { key: SectionKey; icon: string; label: string }[] = [
   { key: 'general', icon: 'sliders', label: '常用' },
   { key: 'library', icon: 'drive', label: '资源库' },
-  { key: 'media', icon: 'film', label: '音视频' },
+  { key: 'model', icon: 'spark', label: '模型设置' },
   { key: 'shortcuts', icon: 'more-h', label: '快捷键' },
   { key: 'about', icon: 'info', label: '关于' }
 ]
@@ -132,6 +133,7 @@ export function PreferencesDialog(): React.JSX.Element | null {
   /** 偏好是否已从磁盘加载完成:加载前不把默认值回写到磁盘 */
   const [draftLoaded, setDraftLoaded] = useState(false)
   const dialogRef = useRef<HTMLElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const openFocus = useRef<HTMLElement | null>(null)
   const createPathRef = useRef<HTMLInputElement>(null)
   const createTriggerRef = useRef<HTMLButtonElement>(null)
@@ -143,6 +145,8 @@ export function PreferencesDialog(): React.JSX.Element | null {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
+      /* 模型下拉是偏好页里的二级浮层：先让它消费 Esc，避免一次关掉整个偏好面板 */
+      if (document.querySelector('.model-picker-menu')) return
       e.preventDefault()
       e.stopImmediatePropagation()
       if (createOpen) {
@@ -317,6 +321,11 @@ export function PreferencesDialog(): React.JSX.Element | null {
     if (!open) setConfirmRemove(null)
   }, [open])
 
+  /* 分类切换与重新打开都从顶部开始:内容区是共享滚动容器,不重置会继承上一页的滚动位置 */
+  useEffect(() => {
+    if (open) contentRef.current?.scrollTo({ top: 0 })
+  }, [open, section])
+
   if (!mounted) return null
 
   const close = (): void => {
@@ -469,6 +478,41 @@ export function PreferencesDialog(): React.JSX.Element | null {
           <Choice name="close-action" label="退出软件" checked={draft.closeAction === 'quit'} onChange={() => setDraft({ ...draft, closeAction: 'quit' })} />
         </div>
       </section>
+      <section className="pref-section">
+        <h2>外部预览工具</h2>
+        <div className="pref-tool-row">
+          <span className="pref-tool-name">Blender</span>
+          <span className="pref-path-picker">
+            <input
+              value={draft.blenderPath}
+              placeholder="留空则自动探测"
+              aria-label="Blender 程序路径"
+              name="blender-path"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setDraft({ ...draft, blenderPath: e.target.value })}
+            />
+            <button aria-label="选择 Blender 程序" onClick={() => browseToolPath('blenderPath')}>选择</button>
+          </span>
+          <span className="pref-tool-status">{toolStatus.blender}</span>
+        </div>
+        <div className="pref-tool-row">
+          <span className="pref-tool-name">Cinema 4D</span>
+          <span className="pref-path-picker">
+            <input
+              value={draft.cinema4dPath}
+              placeholder="留空则自动探测"
+              aria-label="Cinema 4D 程序路径"
+              name="cinema4d-path"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setDraft({ ...draft, cinema4dPath: e.target.value })}
+            />
+            <button aria-label="选择 Cinema 4D 程序" onClick={() => browseToolPath('cinema4dPath')}>选择</button>
+          </span>
+          <span className="pref-tool-status">{toolStatus.cinema4d}</span>
+        </div>
+      </section>
     </>
   )
 
@@ -565,46 +609,6 @@ export function PreferencesDialog(): React.JSX.Element | null {
     </>
   )
 
-  const mediaPane = (
-    <>
-      <section className="pref-section">
-        <h2>外部预览工具</h2>
-        <div className="pref-tool-row">
-          <span className="pref-tool-name">Blender</span>
-          <span className="pref-path-picker">
-            <input
-              value={draft.blenderPath}
-              placeholder="留空则自动探测"
-              aria-label="Blender 程序路径"
-              name="blender-path"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => setDraft({ ...draft, blenderPath: e.target.value })}
-            />
-            <button aria-label="选择 Blender 程序" onClick={() => browseToolPath('blenderPath')}>选择</button>
-          </span>
-          <span className="pref-tool-status">{toolStatus.blender}</span>
-        </div>
-        <div className="pref-tool-row">
-          <span className="pref-tool-name">Cinema 4D</span>
-          <span className="pref-path-picker">
-            <input
-              value={draft.cinema4dPath}
-              placeholder="留空则自动探测"
-              aria-label="Cinema 4D 程序路径"
-              name="cinema4d-path"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => setDraft({ ...draft, cinema4dPath: e.target.value })}
-            />
-            <button aria-label="选择 Cinema 4D 程序" onClick={() => browseToolPath('cinema4dPath')}>选择</button>
-          </span>
-          <span className="pref-tool-status">{toolStatus.cinema4d}</span>
-        </div>
-      </section>
-    </>
-  )
-
   /* 快捷键为只读速查表:无草稿可改,故不参与「保存/取消」那套提交语义 */
   const shortcutsPane = (
     <>
@@ -695,7 +699,7 @@ export function PreferencesDialog(): React.JSX.Element | null {
   const panes: Record<SectionKey, React.JSX.Element> = {
     general: generalPane,
     library: libraryPane,
-    media: mediaPane,
+    model: <ModelSettingsPane dialogOpen={open} />,
     shortcuts: shortcutsPane,
     about: aboutPane
   }
@@ -722,8 +726,12 @@ export function PreferencesDialog(): React.JSX.Element | null {
               </button>
             ))}
           </nav>
-          <div className="pref-content" role="region" aria-label="偏好设置内容">
-            {panes[section]}
+          <div ref={contentRef} className="pref-content" role="region" aria-label="偏好设置内容">
+            {SECTIONS.map((item) => (
+              <div key={item.key} className="pref-pane" hidden={section !== item.key}>
+                {panes[item.key]}
+              </div>
+            ))}
           </div>
         </div>
       </section>

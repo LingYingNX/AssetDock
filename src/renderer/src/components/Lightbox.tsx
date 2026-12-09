@@ -321,7 +321,8 @@ export function Lightbox(): React.JSX.Element | null {
   const blendRequired = a?.format === 'BLEND'
   const c4dRequired = a?.format === 'C4D'
   const imagePreviewRequired = a?.format === 'PSD' || a?.format === 'HEIC'
-  const prepareRequired = transcodeRequired || aiRequired || blendRequired || c4dRequired || imagePreviewRequired || isDocument
+  const svgRequired = a?.format === 'SVG'
+  const prepareRequired = transcodeRequired || aiRequired || blendRequired || c4dRequired || imagePreviewRequired || isDocument || svgRequired
   const rawVideoSrc = isVideo && a ? (a.dbId != null ? a.originalUrl ?? '' : `/@fs/${a.previewUrl ?? ''}`) : ''
   const sourceVideo = rawVideoSrc
     ? `${rawVideoSrc}${rawVideoSrc.includes('?') ? '&' : '?'}lightbox=1&session=${videoEpoch}`
@@ -787,6 +788,12 @@ export function Lightbox(): React.JSX.Element | null {
                     <button className="v3-chip" onClick={openExternally}>外部打开</button>
                   </div>
                 </div>
+              ) : a.format === 'SVG' && prepared?.url ? (
+                <MediaImg
+                  src={prepared.url}
+                  name={a.name}
+                  onZoom={setImageZoom}
+                />
               ) : a.format === 'SVG' ? (
                 <iframe
                   className="pv-svg-doc"
@@ -825,7 +832,7 @@ export function Lightbox(): React.JSX.Element | null {
               </div>
             )}
           </div>
-          {a.type === 'image' && a.format !== 'SVG' && !prepared?.error ? (
+          {a.type === 'image' && (a.format !== 'SVG' || prepared?.url) && !prepared?.error ? (
             <div className="pv-image-zoom" aria-label={`图片缩放 ${Math.round(imageZoom * 100)}%`}>
               {Math.round(imageZoom * 100)}%
             </div>

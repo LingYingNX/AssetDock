@@ -18,6 +18,9 @@
 .insp-id{padding:12px 14px 10px;border-bottom:1px solid var(--line)}
 .insp-h{display:flex;align-items:center;gap:6px;font-size:var(--fs-cap);font-weight:600;letter-spacing:.03em;color:var(--t2);margin-bottom:7px}
 .insp-h .ic{width:var(--ic-sm);height:var(--ic-sm);color:var(--t3)}
+.insp-h .insp-clear-tags{margin-left:auto;padding:0;border:0;background:none;color:var(--t3);font-size:var(--fs-cap);font-weight:500;cursor:pointer}
+.insp-h .insp-clear-tags:hover:not(:disabled){color:var(--danger)}
+.insp-h .insp-clear-tags:disabled{opacity:.4;cursor:default}
 .fname{display:flex;align-items:center;gap:7px;min-height:var(--h-xs)}
 .fname b{font-size:15px;font-weight:600;letter-spacing:-.01em;line-height:1.35;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fname input{flex:1;min-width:0;height:1.5em;margin:0 -4px;padding:0 4px;border:0;border-radius:var(--r-xs);background:var(--field-bg);box-shadow:0 0 0 1px var(--acc-line),var(--field-shadow);outline:0;font-size:var(--fs-sub);font-weight:600}

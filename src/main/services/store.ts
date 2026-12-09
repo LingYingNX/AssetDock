@@ -239,6 +239,35 @@ export function setAssetMissing(d: Database, libraryId: number, relPath: string,
   return r.changes > 0
 }
 
+/** 启动对账确认文件已不在磁盘后，删除存活素材记录；回收站行不动。 */
+export function deleteLiveAssetsByIds(d: Database, libraryId: number, ids: number[]): number {
+  const unique = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))]
+  if (unique.length === 0) return 0
+  const hasEagleFolders = d
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'eagle_asset_folders'")
+    .get() != null
+  return d.transaction(() => {
+    let removed = 0
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500)
+      const placeholders = chunk.map(() => '?').join(',')
+      const liveIds = (d.prepare(
+        `SELECT id FROM assets WHERE library_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`
+      ).all(libraryId, ...chunk) as { id: number }[]).map((row) => row.id)
+      if (liveIds.length === 0) continue
+      const livePlaceholders = liveIds.map(() => '?').join(',')
+      d.prepare(`DELETE FROM asset_tags WHERE asset_id IN (${livePlaceholders})`).run(...liveIds)
+      if (hasEagleFolders) {
+        d.prepare(`DELETE FROM eagle_asset_folders WHERE asset_id IN (${livePlaceholders})`).run(...liveIds)
+      }
+      removed += d.prepare(
+        `DELETE FROM assets WHERE library_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`
+      ).run(libraryId, ...chunk).changes
+    }
+    return removed
+  })()
+}
+
 export interface MovedAssetRow {
   id: number
   rel_path: string
@@ -387,6 +416,12 @@ export function addTag(d: Database, libraryId: number, assetId: number, name: st
 export function removeTag(d: Database, libraryId: number, assetId: number, name: string): boolean {
   if (!d.prepare('SELECT 1 FROM assets WHERE library_id = ? AND id = ?').get(libraryId, assetId)) return false
   d.prepare('DELETE FROM asset_tags WHERE asset_id = ? AND tag_id = (SELECT id FROM tags WHERE name = ?)').run(assetId, name)
+  return true
+}
+
+export function clearTags(d: Database, libraryId: number, assetId: number): boolean {
+  if (!d.prepare('SELECT 1 FROM assets WHERE library_id = ? AND id = ?').get(libraryId, assetId)) return false
+  d.prepare('DELETE FROM asset_tags WHERE asset_id = ?').run(assetId)
   return true
 }
 
@@ -598,6 +633,8 @@ export function saveOpenTabs(d: Database, libraryIds: number[]): void {
 export const APP_STATE_KEYS: Readonly<Record<string, (value: string) => boolean>> = {
   uiPrefs: (v) => v.length <= 64 * 1024,
   preferences: (v) => v.length <= 64 * 1024,
+  modelSettings: (v) => v.length <= 256 * 1024,
+  localModels: (v) => v.length <= 16 * 1024,
   windowBounds: (v) => v.length <= 4096,
   activeTabLibrary: (v) => v === '' || /^\d+$/.test(v),
   viewerExposure: (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 10 },
@@ -608,6 +645,9 @@ export const APP_STATE_KEYS: Readonly<Record<string, (value: string) => boolean>
     return Number.isInteger(n) && n >= 150 && n <= 320
   }
 }
+
+/** 主进程自用键（凭据密文/模型目录）：保留校验器供主进程写入，但渲染层不能经 state:* 读写。 */
+export const INTERNAL_APP_STATE_KEYS: ReadonlySet<string> = new Set(['modelSettings', 'localModels'])
 
 export function getAppState(d: Database, key: string): string | null {
   const r = d.prepare('SELECT value FROM app_state WHERE key = ?').get(key) as { value: string } | undefined

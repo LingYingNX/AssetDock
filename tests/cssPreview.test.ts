@@ -42,6 +42,14 @@ describe('css preview shell', () => {
     expect(BUILT_IN_SHELL).toContain('loader')
   })
 
+  it('uses a complete utility shell for Tailwind bundles', () => {
+    const html = buildPreviewHtml('@layer utilities{.flex{display:flex}.p-4{padding:1rem}.bg-muted{background:#eee}}')
+    expect(html).toContain('class="container mx-auto flex max-w-xl flex-col gap-4 p-6"')
+    expect(html).toContain('class="card box')
+    expect(html).toContain('class="loader')
+    expect(html).not.toContain('菜单项一')
+  })
+
   it('derives demo markup from the css selectors so components get hit', () => {
     // 站点收集来的组件类名固定骨架里没有,必须由 CSS 自己的选择器反推出来
     const html = buildPreviewHtml('.input{background:#0D1117}\n.value{color:#fff}\n.value svg{width:15px}')

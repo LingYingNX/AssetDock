@@ -1,10 +1,11 @@
 import { ipcMain, dialog, clipboard, shell } from 'electron'
 import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { getDb } from '../services/db'
 import {
-  addTag, removeTag, applyMovedAssets, deleteFolderTree, renameAssetFolder, renameFolderOrders, renameFolderStyles,
+  addTag, removeTag, clearTags, applyMovedAssets, deleteFolderTree, renameAssetFolder, renameFolderOrders, renameFolderStyles,
   pruneFolderStyles,
-  listFolderOrders, replaceFolderOrders, listFolderStyles, setFolderStyles, listAssetPage, updateAsset, getLibrary, sanitizeAssetPatch,
+  listFolderOrders, replaceFolderOrders, listFolderStyles, setFolderStyles, listAssetPage, updateAsset, getLibrary, sanitizeAssetPatch, assetById,
   upsertScanned, addPurgedPaths, clearPurgedPaths, getAppState, trashAssets, type AssetPatch
 } from '../services/store'
 import { ensureLibraryStorage, hasLibDb } from '../services/libraryDb'
@@ -13,7 +14,7 @@ import {
   listLibraryFolders, moveLibraryAsset, moveLibraryFolder, orderLibraryFolders, renameLibraryAsset,
   renameLibraryFolder, resolveLibraryFolder, removeEmptyFolderChain
 } from '../services/folders'
-import { removeThumbsIfUnused, retargetThumb } from '../services/thumbs'
+import { ensureThumb, removeThumbsIfUnused, retargetThumb } from '../services/thumbs'
 import { readShellAsset, readTextAsset, renameShellAlongside, writeShellAsset, writeTextAsset } from '../services/textAssets'
 import { copyFilesToClipboard } from '../services/clipboardFiles'
 import { copyEagleLibraryAssets, scanEagleLibrary, type EagleScan } from '../services/eagle'
@@ -35,6 +36,8 @@ import { collectOrphanDocumentPreviews, ensureDocumentPreview, removeDocumentPre
 import { transferAssets, transferFolderTree } from '../services/assetTransfer'
 import { cacheFolderList, cachedFolderList, invalidateFolderList } from './folderListCache'
 import { runtimeLog, errorCode } from '../services/runtimeLog'
+import { buildSvgFontSheet, parseSvgFont } from '../services/svgFont'
+import { inferImageTags } from '../services/imageTagging'
 import type { AssetListPage } from '../../shared/types'
 
 function folderParent(path: string): string {
@@ -614,6 +617,21 @@ export function registerAssetsIpc(): void {
             : `Cinema 4D 不可用：${tool.error ?? '未安装或未配置路径'}`
         }
       }
+      if (row.format === 'SVG') {
+        try {
+          const font = parseSvgFont((await readFile(realPath)).toString('utf8'))
+          const sheet = font ? buildSvgFontSheet(font, { rows: 8 }) : ''
+          if (sheet) {
+            return {
+              kind: 'image' as const,
+              url: `data:image/svg+xml;base64,${Buffer.from(sheet).toString('base64')}`
+            }
+          }
+        } catch {
+          /* 读取失败时保持原有原始 SVG iframe 预览 */
+        }
+        return { kind: 'native' as const }
+      }
       if (row.format === 'PSD' || row.format === 'HEIC') {
         try {
           await ensureImagePreview(s.libPath, realPath, row.fingerprint, row.format)
@@ -1096,11 +1114,55 @@ export function registerAssetsIpc(): void {
     }
   })
 
+  ipcMain.handle('assets:inferTags', async (_e, libraryId: number, id: number) => {
+    const s = scopeFor(libraryId)
+    if (!s) return { ok: false, error: '资源库不可用' }
+    try {
+      const row = assetById(s.db, libraryId, id)
+      if (!row) return { ok: false, error: '素材不存在' }
+      if (row.deleted_at) return { ok: false, error: '回收站素材不能反推标签' }
+      if (row.missing) return { ok: false, error: '素材文件缺失' }
+      if (row.type !== 'image') return { ok: false, error: '只能对图片素材反推标签' }
+      const absPath = absPathFor(s, row.rel_path)
+      const thumb = await ensureThumb(s.libPath, absPath, row.fingerprint, row.format, {
+        relPath: row.rel_path,
+        mtimeMs: row.mtime_ms,
+        sizeBytes: row.size_bytes,
+        libraryId
+      })
+      if (thumb.placeholder) return { ok: false, error: '无法读取该图片的缩略图' }
+      const result = await inferImageTags(thumb.path)
+      if (!result.ok) return result
+      const existing = new Set(row.tags.map((tag) => tag.name.toLocaleLowerCase()))
+      const newTags = result.tags.filter((tag) => !existing.has(tag.toLocaleLowerCase()))
+      let added = 0
+      for (const tag of newTags) {
+        if (addTag(s.db, libraryId, id, tag)) added++
+      }
+      if (added > 0) send('assets:changed', { libraryId, assetIds: [id] })
+      return { ok: true, tags: result.tags, added, model: result.model }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : '反推标签失败' }
+    } finally {
+      releaseScope(s)
+    }
+  })
+
   ipcMain.handle('assets:removeTag', async (_e, libraryId: number, id: number, name: string) => {
     const s = scopeFor(libraryId)
     if (!s) return { ok: false }
     try {
       return { ok: removeTag(s.db, libraryId, id, name) }
+    } finally {
+      releaseScope(s)
+    }
+  })
+
+  ipcMain.handle('assets:clearTags', async (_e, libraryId: number, id: number) => {
+    const s = scopeFor(libraryId)
+    if (!s) return { ok: false }
+    try {
+      return { ok: clearTags(s.db, libraryId, id) }
     } finally {
       releaseScope(s)
     }

@@ -238,7 +238,7 @@ input[type=range].pv-vol-fader::-webkit-slider-thumb{-webkit-appearance:none;wid
 .pv-strip-grab:hover .pv-strip-grip{width:44px;opacity:.85;background:var(--t2)}
 .pv-strip-grab:active .pv-strip-grip{opacity:1}
 .pv-strip-grab:focus-visible{outline:2px solid var(--acc);outline-offset:-4px}
-/* 收起时在握把右端显示进度,知道自己在看第几张;展开后让位给缩略图 */
+/* 握把右端始终显示进度,展开时也能知道自己在看第几张 */
 .pv-strip-pos{position:absolute;right:14px;top:50%;transform:translateY(-50%);
   font:500 var(--fs-cap)/1 var(--font-mono);color:var(--t3);font-variant-numeric:tabular-nums;pointer-events:none}
 .pv-striprail{position:relative;flex:1;min-width:0;min-height:0;border:0;border-radius:0;background:var(--bg2);overflow:hidden}

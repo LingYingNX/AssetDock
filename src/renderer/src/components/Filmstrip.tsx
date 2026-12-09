@@ -149,7 +149,7 @@ export function Filmstrip(): React.JSX.Element | null {
   const slice = visible.slice(win.start, win.end)
 
   /* 抽屉:底边常驻一条握把,胶片带从握把上方滑出/收回。
-     握把是唯一的开关,收起时右侧仍写「第几张/共几张」,不至于失去方位。 */
+     握把是唯一的开关,右侧始终写「第几张/共几张」,不至于失去方位。 */
   return (
     <div className={`pv-stripbar${stripOpen ? ' open' : ''}`}>
       <button
@@ -160,7 +160,7 @@ export function Filmstrip(): React.JSX.Element | null {
         onClick={toggleStrip}
       >
         <span className="pv-strip-grip" aria-hidden="true" />
-        {stripOpen ? null : <span className="pv-strip-pos">{idx + 1} / {visible.length}</span>}
+        <span className="pv-strip-pos">{idx + 1} / {visible.length}</span>
       </button>
       <div className="pv-striprail" ref={railRef}>
         <StripSlider

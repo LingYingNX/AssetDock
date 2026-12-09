@@ -1,5 +1,7 @@
 /** 主进程与渲染进程共享的轻量类型(S2-10:跨进程 schema 单一来源) */
 import type { UpdateDownloadProgress } from './appUpdate'
+import type { LocalModelProgressPayload } from './localModels'
+import type { LocalInferenceProgressPayload } from './localInference'
 
 export interface PaletteColor {
   hex: string
@@ -194,6 +196,10 @@ export interface AssetImportResponse {
   skipped: number
 }
 
+export type InferTagsResult =
+  | { ok: true; tags: string[]; added: number; model: string }
+  | { ok: false; error: string }
+
 export interface LibraryScanPayload {
   libraryId: number
   done: number
@@ -293,4 +299,6 @@ export interface EventChannelMap {
   'assets:purge-progress': PurgeProgressPayload
   'assets:trash-progress': TrashProgressPayload
   'update:progress': UpdateProgressPayload
+    'localModels:progress': LocalModelProgressPayload
+  'localInference:progress': LocalInferenceProgressPayload
 }

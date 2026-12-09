@@ -1,6 +1,7 @@
 node_modules/
 out/
 素材/
+models/
 *.log
 artifacts/
 design-review/

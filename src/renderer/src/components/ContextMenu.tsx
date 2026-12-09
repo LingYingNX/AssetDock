@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useUI } from '../store/ui'
+import { buildMoveTree, MoveLevel, type MoveNode } from './FolderMoveMenu'
 import { Icon } from './Icons'
 import { useMenuFocus } from './useMenuFocus'
 
@@ -8,8 +9,8 @@ interface MenuItem {
   label: string
   k?: string
   danger?: boolean
-  /** 子菜单项：悬停/聚焦展开右侧面板，点击父项本身不执行动作 */
-  children?: { label: string; hint?: string; swatch?: string; fn: () => void }[]
+  /** 层级子菜单：悬停/聚焦展开右侧面板，点击父项本身不执行动作 */
+  tree?: MoveNode
   fn?: () => void
   /** 该项之前插入分隔线(数据驱动，不依赖数组下标) */
   sepBefore?: boolean
@@ -33,8 +34,9 @@ export function ContextMenu(): React.JSX.Element | null {
   const assetClipboard = useUI((s) => s.assetClipboard)
   const showToast = useUI((s) => s.showToast)
   const [openSub, setOpenSub] = useState<string | null>(null)
+  const moreExpanded = openSub === '__more__'
   const menuRef = useRef<HTMLDivElement>(null)
-  const subRef = useRef<HTMLDivElement>(null)
+  const moreRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   /* 右键菜单的入场本来靠 `.menu.open` 的 @starting-style(挂载首帧带 .open 即可播),
      但退场完全缺失:关闭时 ctxMenu 置空,组件立刻 return null,菜单 0ms 消失。
@@ -67,12 +69,27 @@ export function ContextMenu(): React.JSX.Element | null {
 
   /** 换素材/关菜单时重置,避免上一个菜单量出的位置残留到下一次打开 */
   const ctxKey = ctxMenu ? `${ctxMenu.x},${ctxMenu.y},${ctxMenu.assetId}` : ''
+  useEffect(() => {
+    setOpenSub(null)
+  }, [ctxKey])
 
   /** 右键的素材若不在选中集内,则操作只针对它;否则针对整个选中集 */
   const targetIds = useMemo(() => {
     if (!ctxMenu) return []
     return selectedIds.includes(ctxMenu.assetId) ? selectedIds : [ctxMenu.assetId]
   }, [ctxMenu, selectedIds])
+
+  /* 「移动到…」用层级树:库根与顶层目录排一行,子目录悬停后在父项右侧展开,
+     不再把所有目录平铺成一条长列表。 */
+  const moveTree = useMemo<MoveNode>(() => {
+    const libraryRoot = buildMoveTree(folderPaths, null)
+    return {
+      path: '__asset-move-root__',
+      label: '',
+      selectable: false,
+      children: [{ ...libraryRoot, children: [] }, ...libraryRoot.children]
+    }
+  }, [folderPaths])
 
   /**
    * 菜单高度随内容浮动(有无子菜单、多少文件夹),硬编码估算值会让长菜单溢出屏幕底部。
@@ -96,43 +113,25 @@ export function ContextMenu(): React.JSX.Element | null {
     })
   }, [ctxKey, mounted])
 
-  /**
-   * 子菜单高度只受 max-height 约束,top 却固定跟着父项走,于是靠近屏幕底部时整块探出视口。
-   * 这里在挂载后量一次:放不下就整体上移贴住视口,仍放不下才交给 max-height 裁剪滚动。
-   *
-   * style.top 是相对包含块的偏移,但包含块会随 .menu.open 的入场 transform 在
-   * 「.menu-row」与「菜单自身」之间切换(none 不建立包含块,动画中的 matrix 会建立)。
-   * 因此不能直接写视口坐标——先算目标视口位置,再减去行自身的视口位置,换算成相对偏移,
-   * 这样无论包含块是哪一个,渲染结果都停在正确的视口位置。
-   */
-  /**
-   * 子菜单高度只受 max-height 约束,top 却固定跟着父项走,于是靠近屏幕底部时整块探出视口。
-   * 这里在挂载后量一次:放不下就整体上移贴住视口,仍放不下才交给 max-height 裁剪滚动。
-   *
-   * style.top 是相对包含块的偏移,但包含块会随 .menu.open 的入场 transform 在
-   * 「.menu-row」与「菜单自身」之间切换(none 不建立包含块,动画中的 matrix 会建立)。
-   * 因此不能直接写视口坐标——先算目标视口位置,再减去行自身的视口位置,换算成相对偏移,
-   * 这样无论包含块是哪一个,渲染结果都停在正确的视口位置。
-   *
-   * 水平方向对称处理:默认向右展开,右侧放不下时翻到左侧(用 .flip-x 切 left/right)。
-   */
+  /* 「更多」向右飞出;右侧放不下时改贴主菜单左侧,纵向仍钳在视口内。 */
   useLayoutEffect(() => {
-    const sub = subRef.current
+    const sub = moreRef.current
     if (!sub) return
-    const rowRect = sub.parentElement?.getBoundingClientRect()
-    if (!rowRect) return
+    const row = sub.parentElement?.getBoundingClientRect()
+    if (!row) return
     const MARGIN = 8
-
-    const h = sub.getBoundingClientRect().height
-    const desiredViewportTop = rowRect.top - 5
-    const clampedViewportTop = Math.max(MARGIN, Math.min(desiredViewportTop, window.innerHeight - h - MARGIN))
-    sub.style.top = `${clampedViewportTop - rowRect.top}px`
-
-    // 向右展开会越界则翻到左侧;宽度按翻转后的可用空间判断
-    const w = sub.getBoundingClientRect().width
-    const flip = rowRect.right + 3 + w > window.innerWidth - MARGIN
-    sub.classList.toggle('flip-x', flip)
-  }, [openSub, pos])
+    const width = sub.offsetWidth
+    const height = sub.offsetHeight
+    let left = row.right + 3
+    if (left + width > window.innerWidth - MARGIN) {
+      const menu = menuRef.current?.getBoundingClientRect()
+      left = (menu?.left ?? row.left) - width - 3
+    }
+    left = Math.max(MARGIN, Math.min(left, window.innerWidth - width - MARGIN))
+    const top = Math.max(MARGIN, Math.min(row.top - 5, window.innerHeight - height - MARGIN))
+    sub.style.left = `${left - row.left}px`
+    sub.style.top = `${top - row.top}px`
+  }, [moreExpanded, ctxKey, mounted, pos])
 
   /* 退场期间 ctxMenu 已为 null,靠 mounted + last 再撑 180ms 播完淡出 */
   if (!mounted || !m) return null
@@ -149,8 +148,6 @@ export function ContextMenu(): React.JSX.Element | null {
     fn()
     close()
   }
-  /** 子菜单动作:执行后关闭整个菜单 */
-  const subAct = (fn: () => void): (() => void) => () => act(fn)
 
   const exportSelection = (): void => {
     if (!copyable || libraryId == null) return
@@ -164,15 +161,21 @@ export function ContextMenu(): React.JSX.Element | null {
     }).catch(() => showToast('导出失败,请重试', 'warn'))
   }
 
-  const moveTargets = folderPaths.filter((path) => path !== '')
-  const moveItems = [
-    { label: '库根目录', fn: subAct(() => moveAssetsToFolder(targetIds, '')) },
-    ...moveTargets.map((path) => ({
-        label: path.split('/').pop() ?? path,
-        hint: path.includes('/') ? path : undefined,
-        fn: subAct(() => moveAssetsToFolder(targetIds, path))
-      }))
-  ]
+  const inferTags = (): void => {
+    if (!a?.libraryId || a.dbId == null) return
+    close()
+    showToast('正在反推标签…')
+    void window.windowApi.assets.inferTags(a.libraryId, a.dbId).then((result) => {
+      if (!result.ok) {
+        showToast(result.error, 'warn')
+        return
+      }
+      const preview = result.tags.slice(0, 6).join('、')
+      const suffix = result.tags.length > 6 ? '…' : ''
+      if (result.added > 0) showToast(`已添加 ${result.added} 个标签：${preview}${suffix}`)
+      else showToast(`标签已存在：${preview}${suffix}`)
+    }).catch(() => showToast('反推标签失败，请重试', 'warn'))
+  }
 
   const items: MenuItem[] = [
     {
@@ -181,7 +184,7 @@ export function ContextMenu(): React.JSX.Element | null {
       fn: a?.absPath ? () => window.windowApi.showInFolder(a.absPath as string) : undefined
     },
     { icon: 'edit', label: '重命名', k: 'F2', fn: () => startRenaming(m.assetId) },
-    { icon: 'folder', label: '移动到…', sepBefore: true, children: moveItems },
+    { icon: 'folder', label: '移动到…', sepBefore: true, tree: moveTree },
     ...(a?.deletedAt
       ? [{
           icon: 'sync',
@@ -205,8 +208,8 @@ export function ContextMenu(): React.JSX.Element | null {
     { icon: 'trash', label: a?.deletedAt ? '彻底删除' : '删除', k: 'Del', sepBefore: true, danger: true, fn: () => (a?.deletedAt ? purgeAssets(targetIds) : trashAssets(targetIds)) }
   ]
 
-  const row = (it: MenuItem, key: string): React.JSX.Element => {
-    const hasSub = it.children != null && it.children.length > 0
+  const row = (it: MenuItem, key: string, keepSubmenu = false): React.JSX.Element => {
+    const hasSub = it.tree != null
     const enabled = it.fn != null || hasSub
     const expanded = openSub === key
     return (
@@ -217,8 +220,8 @@ export function ContextMenu(): React.JSX.Element | null {
             disabled={!enabled}
             aria-haspopup={hasSub ? 'menu' : undefined}
             aria-expanded={hasSub ? expanded : undefined}
-            onMouseEnter={() => setOpenSub(hasSub ? key : null)}
-            onFocus={() => setOpenSub(hasSub ? key : null)}
+            onMouseEnter={() => setOpenSub(keepSubmenu ? '__more__' : hasSub ? key : null)}
+            onFocus={() => setOpenSub(keepSubmenu ? '__more__' : hasSub ? key : null)}
             onClick={() => {
               if (hasSub) {
                 setOpenSub(expanded ? null : key)
@@ -235,20 +238,36 @@ export function ContextMenu(): React.JSX.Element | null {
           </button>
         </div>
         {hasSub && expanded ? (
-          <div className="menu glass-menu open submenu" role="menu" ref={subRef}>
-            {it.children!.length === 0 ? <div className="menu-empty">暂无可选项</div> : null}
-            {it.children!.map((child, i) => (
-              <button key={`${child.label}-${i}`} role="menuitem" onClick={child.fn}>
-                {child.swatch ? <span className="dot" style={{ background: child.swatch }} /> : null}
-                {child.label}
-                {child.hint ? <span className="sub">{child.hint}</span> : null}
-              </button>
-            ))}
-          </div>
+          <MoveLevel node={it.tree!} onPick={(node) => act(() => moveAssetsToFolder(targetIds, node.path))} />
         ) : null}
       </div>
     )
   }
+
+  const isImageAsset = a?.type === 'image' && !a.deletedAt && !a.missing
+  const moreRow = (
+    <div className="menu-row">
+      <div>
+        <button
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={moreExpanded}
+          onMouseEnter={() => setOpenSub('__more__')}
+          onFocus={() => setOpenSub('__more__')}
+          onClick={() => setOpenSub('__more__')}
+        >
+          <Icon name="more-h" />
+          更多
+          <Icon name="chev-r" className="ic sub" />
+        </button>
+      </div>
+      {moreExpanded ? (
+        <div ref={moreRef} className="menu glass-menu open submenu ctx-more-submenu" role="menu">
+          {row({ icon: 'spark', label: '反推标签', fn: inferTags }, 'infer-tags', true)}
+        </div>
+      ) : null}
+    </div>
+  )
 
   return (
     <div
@@ -296,6 +315,7 @@ export function ContextMenu(): React.JSX.Element | null {
           <div key={it.label}>
             {it.sepBefore ? <div className="sep" /> : null}
             {row(it, it.label)}
+            {it.label === '导出…' && isImageAsset ? moreRow : null}
           </div>
         ))}
       </div>

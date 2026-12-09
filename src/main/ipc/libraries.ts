@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { getDb } from '../services/db'
 import {
   createLibrary, getLibrary, getOpenTabs, saveOpenTabs, getAppState, setAppState,
-  listLibraries, APP_STATE_KEYS
+  listLibraries, APP_STATE_KEYS, INTERNAL_APP_STATE_KEYS
 } from '../services/store'
 import { ensureLibraryStorage } from '../services/libraryDb'
 import { rememberPickedPath, validateLibraryCreatePath, type PickedPathMap } from '../services/libraryCreate'
@@ -161,11 +161,11 @@ export function registerLibraryIpc(): void {
 
   // app_state 键白名单(S1-9):未注册键/非法值直接拒绝,渲染层不能写任意键
   ipcMain.handle('state:get', (_e, key: string) => {
-    if (typeof key !== 'string' || !(key in APP_STATE_KEYS)) return null
+    if (typeof key !== 'string' || !(key in APP_STATE_KEYS) || INTERNAL_APP_STATE_KEYS.has(key)) return null
     return getAppState(getDb(), key)
   })
   ipcMain.handle('state:set', (_e, key: string, value: string) => {
-    if (typeof key !== 'string' || typeof value !== 'string') return { ok: false }
+    if (typeof key !== 'string' || typeof value !== 'string' || INTERNAL_APP_STATE_KEYS.has(key)) return { ok: false }
     try {
       setAppState(getDb(), key, value)
       return { ok: true }

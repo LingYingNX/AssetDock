@@ -89,9 +89,10 @@ export function CssEditor({ a }: { a: Asset }): React.JSX.Element {
   /* 预览防抖刷新:右侧外观由 HTML 承载,编辑器内容即时生效 */
   useEffect(() => {
     if (css == null) return
-    const id = window.setTimeout(() => setPreviewHtml(buildPreviewHtml(css, html.trim() || null)), PREVIEW_DEBOUNCE_MS)
+    const shell = htmlExists || htmlDirty ? html.trim() || null : null
+    const id = window.setTimeout(() => setPreviewHtml(buildPreviewHtml(css, shell)), PREVIEW_DEBOUNCE_MS)
     return () => window.clearTimeout(id)
-  }, [css, html])
+  }, [css, html, htmlExists, htmlDirty])
 
   const save = useMemo(
     () => async (): Promise<void> => {
@@ -200,7 +201,7 @@ export function CssEditor({ a }: { a: Asset }): React.JSX.Element {
               {...codeProps}
             />
             {!htmlExists && !htmlDirty && (
-              <div className="css-hint"><Icon name="info" />右侧外观由这段 HTML 决定,保存后写入同名 .html</div>
+              <div className="css-hint"><Icon name="info" />未保存时右侧使用通用演示骨架;保存后按这段 HTML 渲染,并写入同名 .html</div>
             )}
           </>
         )}

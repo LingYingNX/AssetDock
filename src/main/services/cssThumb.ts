@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import sharp from 'sharp'
 import { sharpTask } from './sharpInput'
 import { playerWrapperUrl } from './htmlPlayer'
+import { buildSvgFontSheet, parseSvgFont } from './svgFont'
 
 /**
  * CSS 缩略图:把预览页离屏渲染后截图。
@@ -216,15 +217,24 @@ function scaleRootElement(svg: Buffer, width: number, height: number): Buffer {
 /**
  * SVG 内的 foreignObject 在 sharp/librsvg 和 img 标签中都不可靠,
  * 用隐藏 Chromium 按原始尺寸等比缩放后截图。
+ * 字体 SVG 没有宽高和可见图形，直接按字形网格渲染。
  */
 export async function renderSvgPreviewPng(absPath: string): Promise<Buffer> {
   const svg = await readFile(absPath)
-  const meta = await sharpTask(() => sharp(svg).metadata())
-  const width = Math.max(1, meta.width ?? RENDER_WIDTH)
-  const height = Math.max(1, meta.height ?? RENDER_HEIGHT)
-  const scale = Math.max(0.1, Math.min(4, RENDER_WIDTH / width, RENDER_HEIGHT / height))
-  const scaled = scaleRootElement(svg, width * scale, height * scale)
-  const png = await renderPreviewPng(`data:image/svg+xml;base64,${scaled.toString('base64')}`)
+  const font = parseSvgFont(svg.toString('utf8'))
+  const sheet = font ? buildSvgFontSheet(font) : ''
+  let png: Buffer
+  if (sheet) {
+    // 字形网格是普通路径,不需要 Chromium;一张字体文件也不必额外开离屏窗口
+    png = await sharpTask(() => sharp(Buffer.from(sheet)).png().toBuffer())
+  } else {
+    const meta = await sharpTask(() => sharp(svg).metadata())
+    const width = Math.max(1, meta.width ?? RENDER_WIDTH)
+    const height = Math.max(1, meta.height ?? RENDER_HEIGHT)
+    const scale = Math.max(0.1, Math.min(4, RENDER_WIDTH / width, RENDER_HEIGHT / height))
+    const scaled = scaleRootElement(svg, width * scale, height * scale)
+    png = await renderPreviewPng(`data:image/svg+xml;base64,${scaled.toString('base64')}`)
+  }
   const { data, info } = await sharpTask(() => sharp(png).raw().toBuffer({ resolveWithObject: true }))
   const background = {
     r: data[0] ?? 255,
