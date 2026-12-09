@@ -5,8 +5,9 @@ import type { ScanEntry, ScanUpsertResult } from '../services/store'
 import { probeVideo } from '../services/videoMeta'
 import { refreshPalettes } from '../services/palette'
 import {
-  deleteLiveAssetsByIds, setAssetMissing, getAppState, getLibrary, getOpenTabs, updateAsset, upsertScanned
+  deleteLiveAssetsByIds, liveAssetsWithUserMetadata, setAssetMissing, getAppState, getLibrary, getOpenTabs, updateAsset, upsertScanned
 } from '../services/store'
+import { classifyReconcileMiss } from '../services/reconcile'
 import { adoptLibraryRows, hasLibDb, migrateLibrary } from '../services/libraryDb'
 import { collectOrphanThumbs, pruneMissingThumbs } from '../services/thumbs'
 import { collectOrphanDocumentPreviews } from '../services/documentPreview'
@@ -230,35 +231,42 @@ async function reconcileRoot(libraryId: number, root: string): Promise<void> {
     const onDisk = new Set(entries.map((entry) => entry.relPath))
     const notOnDisk = knownRows.filter((row) => !onDisk.has(row.rel_path))
     const trulyMissing: typeof knownRows = []
-    /* 扫描失败但 stat 仍能摸到的文件绝不删；只有 ENOENT 才按外部删除处理。 */
+    /* 扫描失败但 stat 仍能摸到的文件不算缺失;只有 ENOENT 才按外部删除处理。 */
     for (let i = 0; i < notOnDisk.length; i += 32) {
       const batch = notOnDisk.slice(i, i + 32)
       const checks = await Promise.all(batch.map(async (row) => {
         const error = await stat(absPathFor(s, row.rel_path))
           .then(() => null, (reason: NodeJS.ErrnoException) => reason)
-        return error?.code === 'ENOENT' ? row : null
+        return { row, action: classifyReconcileMiss(error) }
       }))
-      for (const [index, row] of checks.entries()) {
-        if (row) {
+      for (const { row, action } of checks) {
+        if (action === 'keep') continue
+        if (action === 'delete') {
           trulyMissing.push(row)
-        } else {
-          const kept = batch[index]
-          if (!kept.missing && setAssetMissing(s.db, libraryId, kept.rel_path, true)) {
-            changed++
-            changedIds.push(kept.id)
-          }
+        } else if (!row.missing && setAssetMissing(s.db, libraryId, row.rel_path, true)) {
+          changed++
+          changedIds.push(row.id)
         }
       }
     }
+    /* 外部删除清理只删没有用户元数据的行;有标签/评分/备注的保留为缺失,避免误删后无法恢复。 */
+    const withUserMetadata = liveAssetsWithUserMetadata(s.db, libraryId, trulyMissing.map((row) => row.id))
+    const deletable = trulyMissing.filter((row) => !withUserMetadata.has(row.id))
+    for (const row of trulyMissing) {
+      if (withUserMetadata.has(row.id) && !row.missing && setAssetMissing(s.db, libraryId, row.rel_path, true)) {
+        changed++
+        changedIds.push(row.id)
+      }
+    }
     const deletedFingerprints: string[] = []
-    if (trulyMissing.length > 0) {
-      deleteLiveAssetsByIds(s.db, libraryId, trulyMissing.map((row) => row.id))
-      for (const row of trulyMissing) {
+    if (deletable.length > 0) {
+      deleteLiveAssetsByIds(s.db, libraryId, deletable.map((row) => row.id))
+      for (const row of deletable) {
         changed++
         changedIds.push(row.id)
         deletedFingerprints.push(row.fingerprint)
       }
-      runtimeLog('assets-reconcile-deleted', { libraryId, deleted: trulyMissing.length })
+      runtimeLog('assets-reconcile-deleted', { libraryId, deleted: deletable.length })
     }
     if (changed > 0) {
       queueThumbWarmup(libraryId)

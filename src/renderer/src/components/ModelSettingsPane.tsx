@@ -37,7 +37,6 @@ interface PaneStatus {
 
 interface SaveOptions {
   includeKey?: boolean
-  clearKey?: boolean
   silent?: boolean
 }
 
@@ -153,7 +152,7 @@ export function ModelSettingsPane({ dialogOpen = true }: ModelSettingsPaneProps)
       setModel(result.settings.model)
       setProtocol(result.settings.protocol)
       setModels(result.settings.models)
-      if (typedKey && options.clearKey !== false && result.settings.encryptionAvailable) {
+      if (typedKey && result.settings.encryptionAvailable) {
         setApiKey('')
         setShowKey(false)
       }
@@ -328,7 +327,7 @@ export function ModelSettingsPane({ dialogOpen = true }: ModelSettingsPaneProps)
         className="pref-model-form"
         onSubmit={(event) => {
           event.preventDefault()
-          void save({ includeKey: true, clearKey: true })
+          void save({ includeKey: true })
         }}
       >
         <div className="pref-field">
@@ -401,7 +400,7 @@ export function ModelSettingsPane({ dialogOpen = true }: ModelSettingsPaneProps)
               onBlur={() => {
                 if (!apiKey.trim() || !loaded) return
                 if (!normalizeModelBaseUrl(baseUrl) || !model.trim()) return
-                void save({ includeKey: true, clearKey: true, silent: true })
+                void save({ includeKey: true, silent: true })
               }}
             />
             <button

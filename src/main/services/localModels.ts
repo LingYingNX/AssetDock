@@ -50,6 +50,8 @@ interface ActiveDownload {
 }
 
 let active: ActiveDownload | null = null
+/** 启动中标志:active 要等扫描/空间检查完成后才赋值,双击时靠它同步挡住第二次调用。 */
+let downloadStarting = false
 const lastErrors = new Map<LocalModelId, string>()
 
 function defaultModelsDir(): string {
@@ -296,10 +298,8 @@ export async function getLocalModelsView(): Promise<LocalModelsView> {
     active?.id === def.id ? active : undefined
   ))
   return {
-    dir: config.dir,
     defaultModel: config.defaultModel,
     source: config.source,
-    freeBytes: await freeBytes(config.dir),
     models
   }
 }
@@ -331,93 +331,99 @@ export async function startLocalModelDownload(
   id: LocalModelId,
   onProgress: (progress: LocalModelProgressPayload) => void
 ): Promise<LocalModelActionResult> {
-  await migrateLegacyModelsDir()
-  if (!isLocalModelId(id)) return { ok: false, error: '未知的本地模型' }
-  if (active) return { ok: false, error: '请等待当前模型下载完成' }
-  const def = definitionFor(id)
-  if (!def) return { ok: false, error: '模型定义不存在' }
-  const config = readConfig()
-  const scan = await scanModel(def, config.dir)
-  if (scan.status === 'installed') return { ok: false, error: '模型已安装' }
+  /* 同步占位:scanModel/freeBytes 都是 await,只靠下面赋值的 active 挡不住双击的第二次调用。 */
+  if (downloadStarting || active) return { ok: false, error: '请等待当前模型下载完成' }
+  downloadStarting = true
+  try {
+    await migrateLegacyModelsDir()
+    if (!isLocalModelId(id)) return { ok: false, error: '未知的本地模型' }
+    const def = definitionFor(id)
+    if (!def) return { ok: false, error: '模型定义不存在' }
+    const config = readConfig()
+    const scan = await scanModel(def, config.dir)
+    if (scan.status === 'installed') return { ok: false, error: '模型已安装' }
 
-  const free = await freeBytes(config.dir)
-  const remaining = def.sizeBytes - scan.downloadedBytes
-  if (free > 0 && free < remaining + SPACE_RESERVE_BYTES) {
-    return { ok: false, error: '磁盘空间不足，请更换模型存储目录' }
-  }
-
-  const controller = new AbortController()
-  const now = Date.now()
-  active = {
-    id,
-    controller,
-    downloadedBytes: scan.downloadedBytes,
-    speedBytesPerSecond: 0,
-    lastEmitAt: 0,
-    lastBytes: scan.downloadedBytes,
-    lastTime: now,
-    onProgress
-  }
-  lastErrors.delete(id)
-  emit(id, def.sizeBytes, scan.downloadedBytes, 'downloading', 0, undefined, undefined, onProgress)
-
-  void (async () => {
-    try {
-      await downloadModelFiles({
-        destDir: join(config.dir, id),
-        files: def.files,
-        urlForFile: (path) => modelUrl(def, config.source, path),
-        signal: controller.signal,
-        headers: {
-          'User-Agent': `AssetDock/${app.getVersion()} model-downloader`
-        },
-        onProgress: (progress) => {
-          if (!active || active.id !== id) return
-          active.downloadedBytes = progress.downloadedBytes
-          active.currentFile = progress.currentFile
-          if (!progress.currentFile) return
-          const time = Date.now()
-          const deltaSeconds = (time - active.lastTime) / 1000
-          if (deltaSeconds < 0.25) return
-          const instant = Math.max(0, (progress.downloadedBytes - active.lastBytes) / deltaSeconds)
-          active.speedBytesPerSecond = active.speedBytesPerSecond > 0
-            ? active.speedBytesPerSecond * 0.65 + instant * 0.35
-            : instant
-          active.lastTime = time
-          active.lastBytes = progress.downloadedBytes
-          active.lastEmitAt = time
-          emit(
-            id,
-            def.sizeBytes,
-            progress.downloadedBytes,
-            'downloading',
-            active.speedBytesPerSecond,
-            progress.currentFile,
-            undefined,
-            onProgress
-          )
-        }
-      })
-      if (!active || active.id !== id) return
-      active = null
-      lastErrors.delete(id)
-      emit(id, def.sizeBytes, def.sizeBytes, 'installed', 0, undefined, undefined, onProgress)
-    } catch (error) {
-      const timedOut = error instanceof Error && error.name === 'TimeoutError'
-      const aborted = controller.signal.aborted && !timedOut
-      const downloadedBytes = active?.downloadedBytes ?? scan.downloadedBytes
-      active = null
-      if (aborted) {
-        emit(id, def.sizeBytes, downloadedBytes, 'partial', 0, undefined, undefined, onProgress)
-        return
-      }
-      const message = error instanceof Error ? error.message : '下载失败'
-      lastErrors.set(id, message)
-      emit(id, def.sizeBytes, downloadedBytes, 'error', 0, undefined, message, onProgress)
+    const free = await freeBytes(config.dir)
+    const remaining = def.sizeBytes - scan.downloadedBytes
+    if (free > 0 && free < remaining + SPACE_RESERVE_BYTES) {
+      return { ok: false, error: '磁盘空间不足，请更换模型存储目录' }
     }
-  })()
 
-  return { ok: true }
+    const controller = new AbortController()
+    const now = Date.now()
+    active = {
+      id,
+      controller,
+      downloadedBytes: scan.downloadedBytes,
+      speedBytesPerSecond: 0,
+      lastEmitAt: 0,
+      lastBytes: scan.downloadedBytes,
+      lastTime: now,
+      onProgress
+    }
+    lastErrors.delete(id)
+    emit(id, def.sizeBytes, scan.downloadedBytes, 'downloading', 0, undefined, undefined, onProgress)
+
+    void (async () => {
+      try {
+        await downloadModelFiles({
+          destDir: join(config.dir, id),
+          files: def.files,
+          urlForFile: (path) => modelUrl(def, config.source, path),
+          signal: controller.signal,
+          headers: {
+            'User-Agent': `AssetDock/${app.getVersion()} model-downloader`
+          },
+          onProgress: (progress) => {
+            if (!active || active.id !== id) return
+            active.downloadedBytes = progress.downloadedBytes
+            active.currentFile = progress.currentFile
+            if (!progress.currentFile) return
+            const time = Date.now()
+            const deltaSeconds = (time - active.lastTime) / 1000
+            if (deltaSeconds < 0.25) return
+            const instant = Math.max(0, (progress.downloadedBytes - active.lastBytes) / deltaSeconds)
+            active.speedBytesPerSecond = active.speedBytesPerSecond > 0
+              ? active.speedBytesPerSecond * 0.65 + instant * 0.35
+              : instant
+            active.lastTime = time
+            active.lastBytes = progress.downloadedBytes
+            active.lastEmitAt = time
+            emit(
+              id,
+              def.sizeBytes,
+              progress.downloadedBytes,
+              'downloading',
+              active.speedBytesPerSecond,
+              progress.currentFile,
+              undefined,
+              onProgress
+            )
+          }
+        })
+        if (!active || active.id !== id) return
+        active = null
+        lastErrors.delete(id)
+        emit(id, def.sizeBytes, def.sizeBytes, 'installed', 0, undefined, undefined, onProgress)
+      } catch (error) {
+        const timedOut = error instanceof Error && error.name === 'TimeoutError'
+        const aborted = controller.signal.aborted && !timedOut
+        const downloadedBytes = active?.downloadedBytes ?? scan.downloadedBytes
+        active = null
+        if (aborted) {
+          emit(id, def.sizeBytes, downloadedBytes, 'partial', 0, undefined, undefined, onProgress)
+          return
+        }
+        const message = error instanceof Error ? error.message : '下载失败'
+        lastErrors.set(id, message)
+        emit(id, def.sizeBytes, downloadedBytes, 'error', 0, undefined, message, onProgress)
+      }
+    })()
+
+    return { ok: true }
+  } finally {
+    downloadStarting = false
+  }
 }
 
 export function cancelLocalModelDownload(id: LocalModelId): LocalModelActionResult {

@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { LocalModelId } from '../../shared/localModels'
+import { writeFileAtomically } from './cacheFiles'
 import type {
   LocalInferenceActionResult,
   LocalInferenceCancelResult,
@@ -40,6 +41,8 @@ interface SystemPython {
 }
 
 let installActive = false
+/** 安装启动中标志:installActive 要等读取状态后才赋值,双击时靠它同步挡住第二次调用。 */
+let installStarting = false
 let installProcess: ChildProcess | null = null
 let installMessage = ''
 let installError = ''
@@ -382,28 +385,47 @@ function runInstallStep(
 export async function installLocalInference(
   onProgress: (progress: LocalInferenceProgressPayload) => void
 ): Promise<LocalInferenceActionResult> {
-  if (installActive) return { ok: false, error: '正在安装本地推理运行时' }
-  const existing = await getLocalInferenceView()
-  if (existing.status === 'installed') return { ok: true, view: existing }
-  const python = await findSystemPython()
-  if (!python) {
-    return { ok: false, error: '未找到 Python 3；请先安装 Python 3.10–3.12 并加入 PATH' }
-  }
-  const paths = await currentPaths()
-  installActive = true
+  if (installActive || installStarting) return { ok: false, error: '正在安装本地推理运行时' }
+  installStarting = true
   installError = ''
   installMessage = '准备安装本地推理运行时…'
-  const tmpDir = join(paths.dir, 'tmp')
-  const report = (progress: LocalInferenceProgressPayload): void => {
-    installMessage = progress.message
-    onProgress(progress)
-  }
+  let tmpDir: string | null = null
   try {
-    await rm(paths.dir, { recursive: true, force: true })
+    const existing = await getLocalInferenceView()
+    if (existing.status === 'installed') return { ok: true, view: existing }
+    const paths = await currentPaths()
+    installActive = true
+    tmpDir = join(paths.dir, 'tmp')
+    const report = (progress: LocalInferenceProgressPayload): void => {
+      installMessage = progress.message
+      onProgress(progress)
+    }
+
+    await mkdir(paths.dir, { recursive: true })
+    await rm(tmpDir, { recursive: true, force: true })
     await mkdir(tmpDir, { recursive: true })
 
-    report({ phase: 'venv', message: '创建 Python 运行环境…' })
-    await runInstallStep(python.cmd, [...python.args, '-m', 'venv', paths.venv], 'venv', '创建 Python 运行环境…', report, tmpDir)
+    /* 上次失败留下的 venv 里已有 torch 等大包:能复用就复用,pip 只补缺失的包,
+       否则一次网络中断就要从头再下 5GB。venv 损坏(无 pip)时才重建。 */
+    let reuseVenv = await fileExists(paths.python)
+    if (reuseVenv) {
+      reuseVenv = await runCapture(paths.python, ['-m', 'pip', '--version'], 20_000)
+        .then(() => true, () => false)
+    }
+    if (!reuseVenv) {
+      await rm(paths.venv, { recursive: true, force: true })
+      const python = await findSystemPython()
+      if (!python) {
+        const message = '未找到 Python 3；请先安装 Python 3.10–3.12 并加入 PATH'
+        installError = installMessage = message
+        report({ phase: 'error', message })
+        return { ok: false, error: message }
+      }
+      report({ phase: 'venv', message: '创建 Python 运行环境…' })
+      await runInstallStep(python.cmd, [...python.args, '-m', 'venv', paths.venv], 'venv', '创建 Python 运行环境…', report, tmpDir)
+    } else {
+      report({ phase: 'venv', message: '复用已有的 Python 运行环境…' })
+    }
 
     report({ phase: 'pip', message: '更新 pip…' })
     await runInstallStep(paths.python, ['-m', 'pip', 'install', '--upgrade', 'pip'], 'pip', '更新 pip…', report, tmpDir)
@@ -452,7 +474,7 @@ export async function installLocalInference(
       sizeBytes: await dirSize(paths.venv),
       installedAt: new Date().toISOString()
     }
-    await writeFile(paths.marker, JSON.stringify(marker, null, 2), 'utf8')
+    await writeFileAtomically(paths.marker, JSON.stringify(marker, null, 2))
     installMessage = ''
     report({
       phase: 'done',
@@ -468,11 +490,12 @@ export async function installLocalInference(
       ? installError
       : error instanceof Error ? error.message : '安装本地推理运行时失败'
     installError = installMessage = message
-    report({ phase: 'error', message })
+    onProgress({ phase: 'error', message })
     return { ok: false, error: message }
   } finally {
-    await rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+    if (tmpDir) await rm(tmpDir, { recursive: true, force: true }).catch(() => {})
     installActive = false
+    installStarting = false
     installProcess = null
   }
 }

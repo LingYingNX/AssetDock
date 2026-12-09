@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { queryAssets, DEFAULT_FILTERS } from '../src/renderer/src/data/query'
 import { tagNavKey } from '../src/renderer/src/data/tag-nav'
-import { CSS_SHELL_VERSION, DOCUMENT_RENDERER_VERSION, THUMB_CACHE_VERSION } from '../src/shared/thumbnailConfig'
+import { CSS_SHELL_VERSION, DOCUMENT_RENDERER_VERSION, MODEL_THUMB_RENDERER, SVG_THUMB_RENDERER, THUMB_CACHE_VERSION } from '../src/shared/thumbnailConfig'
 
 describe('UI store', () => {
   it('creates media URLs from the local library path', async () => {
@@ -26,10 +26,10 @@ describe('UI store', () => {
 
     // 原图 URL 不带 thumb;卡片预览 URL 指向缩略图缓存
     expect(asset.originalUrl).toBe('media://7/same.jpg?v=fp')
-    // 缓存键要同时带缩略图、文档渲染器与 CSS 骨架版本:只带前者时改了取景/骨架 URL 不变,
+    // 缓存键要同时带缩略图、文档、CSS、SVG 与三维渲染版本:只带前者时改了渲染规则 URL 不变,
     // 浏览器会一直回旧图,表现为「改了没效果」。
     expect(asset.previewUrl).toBe(
-      `media://7/same.jpg?v=fp&thumb=1&tv=${THUMB_CACHE_VERSION}-${DOCUMENT_RENDERER_VERSION}-${CSS_SHELL_VERSION}`
+      `media://7/same.jpg?v=fp&thumb=1&tv=${THUMB_CACHE_VERSION}-${DOCUMENT_RENDERER_VERSION}-${CSS_SHELL_VERSION}-${SVG_THUMB_RENDERER}-${MODEL_THUMB_RENDERER}`
     )
   })
   it('does not request thumbnails for assets already in the trash', async () => {

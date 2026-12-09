@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { fileExists, writeFileAtomically } from './cacheFiles'
 import { formatSpec, type AssetFormat } from '../../shared/formats'
-import { CSS_SHELL_VERSION, DOCUMENT_RENDERER_VERSION, THUMB_CACHE_VERSION, THUMB_SIZE } from '../../shared/thumbnailConfig'
+import { CSS_SHELL_VERSION, DOCUMENT_RENDERER_VERSION, MODEL_THUMB_RENDERER, SVG_THUMB_RENDERER, THUMB_CACHE_VERSION, THUMB_SIZE } from '../../shared/thumbnailConfig'
 import {
   createThumbnailJpeg,
   ThumbnailDecodeError,
@@ -35,9 +35,7 @@ const MISSING_TOOL_RETRY_MS = 60_000
  * 改渲染逻辑时递增,存量 CSS 封面即按新骨架重建(位图不受影响)。
  */
 export const SHELL_VERSION = CSS_SHELL_VERSION
-/** 3: 字体 SVG 改为字形网格，不再落到 sharp 的坏尺寸占位。 */
-export const SVG_THUMB_RENDERER = 3
-export const MODEL_THUMB_RENDERER = 1
+export { MODEL_THUMB_RENDERER, SVG_THUMB_RENDERER }
 
 export interface ThumbEntry {
   /** 生成时的原图相对路径,仅用于可读性与排查;原图移动后由调用方更新 */

@@ -225,15 +225,8 @@
 .pref-local-section{margin-top:18px;margin-bottom:0;padding-top:18px;padding-bottom:36px;border-top:1px solid var(--line)}
 /* 本地模型设置的控件按下不再缩放:选择模型时触发器的收缩会被读成抖动 */
 .pref-local-section button:active:not([disabled]){transform:none;opacity:1}
-.pref-local-lead{margin:-6px 0 8px;color:var(--t3);font-size:var(--fs-sub);line-height:1.4}
 .pref-local-section h2{margin-bottom:8px}
 .pref-local-field{display:flex;flex-direction:column;gap:5px;margin-bottom:8px;color:var(--t2);font-size:var(--fs-sub)}
-.pref-local-dir-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px;align-items:center;min-height:26px;margin-top:6px}
-.pref-local-label{color:var(--t2);font-size:var(--fs-sub);white-space:nowrap}
-.pref-local-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t3);font-size:var(--fs-cap)}
-.pref-local-dir-row .pref-link{font-size:var(--fs-cap);white-space:nowrap}
-.pref-local-dir-row .pref-link:disabled{opacity:.45;cursor:default}
-.pref-local-meta-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:4px;color:var(--t3);font-size:var(--fs-cap)}
 .pref-local-field-head{display:flex;align-items:center;gap:8px;min-width:0}
 .pref-local-field-head > span{flex:none;white-space:nowrap}
 .pref-local-head-controls{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:1;min-width:0}

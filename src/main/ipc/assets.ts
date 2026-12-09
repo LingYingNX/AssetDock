@@ -1123,7 +1123,8 @@ export function registerAssetsIpc(): void {
       if (row.deleted_at) return { ok: false, error: '回收站素材不能反推标签' }
       if (row.missing) return { ok: false, error: '素材文件缺失' }
       if (row.type !== 'image') return { ok: false, error: '只能对图片素材反推标签' }
-      const absPath = absPathFor(s, row.rel_path)
+      const absPath = await realPathWithinRoot(s.libPath, absPathFor(s, row.rel_path))
+      if (!absPath) return { ok: false, error: '素材路径越界' }
       const thumb = await ensureThumb(s.libPath, absPath, row.fingerprint, row.format, {
         relPath: row.rel_path,
         mtimeMs: row.mtime_ms,

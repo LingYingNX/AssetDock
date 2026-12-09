@@ -2,6 +2,9 @@ export const THUMB_SIZE = 640
 export const THUMB_CACHE_VERSION = 3
 /** 3: Tailwind 类 CSS 改用工具类演示骨架，CSS 封面缓存键需跟着变。 */
 export const CSS_SHELL_VERSION = 3
+/** 3: 字体 SVG 改为字形网格，不再落到 sharp 的坏尺寸占位。 */
+export const SVG_THUMB_RENDERER = 3
+export const MODEL_THUMB_RENDERER = 1
 /**
  * 4:HTML 缩略图改为铺满取景(不再套 30px 内边距的白纸卡片)。
  * 5:HTML 缩略图先按内容边界裁掉四周空白再铺满,否则小卡片只占缩略框一小点。

@@ -268,6 +268,33 @@ export function deleteLiveAssetsByIds(d: Database, libraryId: number, ids: numbe
   })()
 }
 
+/**
+ * 有用户元数据的存活行:标签、评分、收藏、待审、备注、来源链接或 Eagle 归属。
+ * 外部删除清理必须保留这些行,只标缺失,避免用户误删后从回收站还原时丢掉手工整理的信息。
+ */
+export function liveAssetsWithUserMetadata(d: Database, libraryId: number, ids: number[]): Set<number> {
+  const unique = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))]
+  const found = new Set<number>()
+  if (unique.length === 0) return found
+  const hasEagleFolders = d
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'eagle_asset_folders'")
+    .get() != null
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500)
+    const placeholders = chunk.map(() => '?').join(',')
+    const rows = d.prepare(
+      `SELECT id FROM assets
+       WHERE library_id = ? AND deleted_at IS NULL AND id IN (${placeholders})
+         AND (rating > 0 OR favorite = 1 OR review_flag = 1
+              OR note <> '' OR (source_url IS NOT NULL AND source_url <> '')
+              OR EXISTS(SELECT 1 FROM asset_tags t WHERE t.asset_id = assets.id)
+              ${hasEagleFolders ? 'OR EXISTS(SELECT 1 FROM eagle_asset_folders f WHERE f.asset_id = assets.id)' : ''})`
+    ).all(libraryId, ...chunk) as { id: number }[]
+    for (const row of rows) found.add(row.id)
+  }
+  return found
+}
+
 export interface MovedAssetRow {
   id: number
   rel_path: string

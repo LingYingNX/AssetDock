@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  LOCAL_MODEL_SOURCES,
   localModelSourceHost,
   type LocalModelId,
   type LocalModelInfo,
   type LocalModelsDefault,
-  type LocalModelsView
+  type LocalModelsView,
+  type LocalModelSource
 } from '../../../shared/localModels'
 import type { LocalInferenceRuntimeView } from '../../../shared/localInference'
 import { formatBytes } from '../data/query'
@@ -193,6 +195,23 @@ export function LocalModelsSection({ dialogOpen = true }: { dialogOpen?: boolean
     }
   }
 
+  const changeSource = async (value: LocalModelSource): Promise<void> => {
+    setChanging(true)
+    try {
+      const result = await window.windowApi.localModels.setSource(value)
+      if (!result.ok) {
+        setStatus({ kind: 'error', text: result.error })
+        return
+      }
+      setView(result.view)
+      setStatus({ kind: 'ok', text: value === 'hf-mirror' ? '下载源已切换为 hf-mirror 镜像' : '下载源已切换为 HuggingFace 官方' })
+    } catch {
+      setStatus({ kind: 'error', text: '切换下载源失败' })
+    } finally {
+      setChanging(false)
+    }
+  }
+
   const pickDir = async (): Promise<void> => {
     setChanging(true)
     try {
@@ -370,6 +389,24 @@ export function LocalModelsSection({ dialogOpen = true }: { dialogOpen?: boolean
               dialogOpen={dialogOpen}
               onChange={(value) => void changeDefault(value as LocalModelsDefault)}
             />
+          </div>
+
+          <div className="pref-local-field">
+            <div className="pref-local-field-head">
+              <span id="local-source-label">下载源</span>
+            </div>
+            <span className="pref-local-source">
+              <SettingsSelect
+                id="local-source"
+                compact
+                value={view.source}
+                options={LOCAL_MODEL_SOURCES.map((source) => ({ value: source.value, label: source.label }))}
+                disabled={disabled}
+                ariaLabelledBy="local-source-label"
+                dialogOpen={dialogOpen}
+                onChange={(value) => void changeSource(value as LocalModelSource)}
+              />
+            </span>
           </div>
 
           <div className="pref-model-status-slot">

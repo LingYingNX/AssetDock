@@ -36,10 +36,6 @@ export function isModelProtocol(value: unknown): value is ModelProtocol {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(MODEL_PROTOCOL_LABELS, value)
 }
 
-export function isResolvedModelProtocol(value: unknown): value is ResolvedModelProtocol {
-  return value === 'openai-chat' || value === 'openai-responses' || value === 'anthropic'
-}
-
 export interface ModelSettingsView {
   baseUrl: string
   model: string

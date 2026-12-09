@@ -59,14 +59,18 @@ export function parseInferredTags(text: string, limit = DEFAULT_TAG_LIMIT): stri
   } catch {
     const start = unfenced.indexOf('[')
     const end = unfenced.lastIndexOf(']')
+    let sawArray = false
     if (start >= 0 && end > start) {
       try {
         pushParsed(JSON.parse(unfenced.slice(start, end + 1)) as unknown)
+        sawArray = true
       } catch {
         /* fall through to separator split */
       }
     }
-    if (candidates.length === 0) {
+    /* 已经解析出 JSON 数组时不要按分隔符再切:空数组或全空项代表「没有标签」,
+       否则会把 "结果如下：[]" 整段文字当成标签加进去。 */
+    if (!sawArray && candidates.length === 0) {
       candidates.push(...unfenced.split(/[,，、\n;；]+/))
     }
   }

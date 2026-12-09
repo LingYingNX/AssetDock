@@ -42,6 +42,11 @@ describe('parseInferredTags', () => {
     expect(parseInferredTags('["", 3, null, "ok"]')).toEqual(['ok'])
     expect(parseInferredTags('')).toEqual([])
   })
+
+  it('treats an embedded empty array as no tags instead of turning prose into a tag', () => {
+    expect(parseInferredTags('结果如下：[]')).toEqual([])
+    expect(parseInferredTags('结果如下：[null, ""]')).toEqual([])
+  })
 })
 
 describe('local caption tagging', () => {

@@ -12,7 +12,7 @@ import {
   type HdrId
 } from '../data/hdr-presets'
 import type { ModelShade } from '../components/Viewer3D'
-import { CSS_SHELL_VERSION, DOCUMENT_RENDERER_VERSION, THUMB_CACHE_VERSION } from '../../../shared/thumbnailConfig'
+import { CSS_SHELL_VERSION, DOCUMENT_RENDERER_VERSION, MODEL_THUMB_RENDERER, SVG_THUMB_RENDERER, THUMB_CACHE_VERSION } from '../../../shared/thumbnailConfig'
 import type { FolderStyle } from '../data/folderStyles'
 import { SIDEBAR_DEFAULT, clampSidebarWidth } from '../data/sidebar-width'
 import { COLW_DEFAULT, clampColw } from '../data/colw'
@@ -357,10 +357,11 @@ function rowToAsset(r: Record<string, unknown>): Asset {
 function thumbUrl(originalUrl: string): string {
   /*
     缓存键必须跟着「渲染规则」一起变。文档缩略图的外观由 DOCUMENT_RENDERER_VERSION 决定,
-    CSS 封面由 CSS_SHELL_VERSION 决定;只带 THUMB_CACHE_VERSION 时改了骨架 URL 仍然相同,
-    Chromium 会一直回旧图——表现就是「改了没效果」。三个版本都进键,任一升级即换 URL。
+    CSS 封面由 CSS_SHELL_VERSION 决定,SVG 与三维封面各有独立渲染版本;只带 THUMB_CACHE_VERSION
+    时改了渲染规则 URL 仍然相同,Chromium 会一直回旧图——表现就是「改了没效果」。
+    任一版本升级都要换 URL。
   */
-  return `${originalUrl}&thumb=1&tv=${THUMB_CACHE_VERSION}-${DOCUMENT_RENDERER_VERSION}-${CSS_SHELL_VERSION}`
+  return `${originalUrl}&thumb=1&tv=${THUMB_CACHE_VERSION}-${DOCUMENT_RENDERER_VERSION}-${CSS_SHELL_VERSION}-${SVG_THUMB_RENDERER}-${MODEL_THUMB_RENDERER}`
 }
 
 function TAG_COLOR(name: string): string {
@@ -1726,7 +1727,8 @@ export const useUI = create<UIState>((set, get) => {
     clearTags: (id) => {
       const a = get().assets.find((x) => x.id === id)
       if (!a || a.tags.length === 0) return
-      edit(id, {}, (x) => ({ ...x, tags: [] }))
+      if (!window.confirm(`清空「${a.name}」的全部标签？此操作不可撤销。`)) return
+      set((s) => ({ assets: s.assets.map((x) => (x.id === id ? { ...x, tags: [] } : x)) }))
       if (a.dbId != null && a.libraryId != null) {
         void window.windowApi.assets.clearTags(a.libraryId, a.dbId).then((result) => {
           if (result.ok) return

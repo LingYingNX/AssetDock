@@ -31,10 +31,8 @@ export interface LocalModelInfo {
 }
 
 export interface LocalModelsView {
-  dir: string
   defaultModel: LocalModelsDefault
   source: LocalModelSource
-  freeBytes: number
   models: LocalModelInfo[]
 }
 
@@ -141,7 +139,3 @@ export const LOCAL_MODEL_DEFINITIONS: LocalModelDefinition[] = [
     ]
   })
 ]
-
-export function localModelById(id: LocalModelId): LocalModelDefinition | null {
-  return LOCAL_MODEL_DEFINITIONS.find((model) => model.id === id) ?? null
-}
