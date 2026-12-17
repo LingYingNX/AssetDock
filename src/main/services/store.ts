@@ -418,6 +418,80 @@ export function deleteFolderTree(d: Database, libraryId: number, folderPath: str
   })()
 }
 
+/** 导航栏删除的文件夹只做软删除:磁盘目录和素材行原地保留，撤销时无需搬文件。 */
+export function listDeletedFolders(d: Database, libraryId: number): string[] {
+  return (d
+    .prepare('SELECT path FROM deleted_folders WHERE library_id = ? ORDER BY path')
+    .all(libraryId) as { path: string }[]).map((row) => row.path)
+}
+
+export function isPathInDeletedFolder(path: string, deletedFolders: readonly string[]): boolean {
+  return deletedFolders.some((folder) => path === folder || path.startsWith(`${folder}/`))
+}
+
+export function markFolderDeleted(d: Database, libraryId: number, folderPath: string): void {
+  d.prepare('INSERT OR IGNORE INTO deleted_folders(library_id, path) VALUES (?, ?)').run(libraryId, folderPath)
+}
+
+export function markFoldersDeleted(d: Database, libraryId: number, folderPaths: readonly string[]): void {
+  const insert = d.prepare('INSERT OR IGNORE INTO deleted_folders(library_id, path) VALUES (?, ?)')
+  d.transaction(() => {
+    for (const folderPath of folderPaths) insert.run(libraryId, folderPath)
+  })()
+}
+
+/** 撤销删除:只摘掉该路径的墓碑，子文件夹自己独立的墓碑保留。 */
+export function restoreFolderDeleted(d: Database, libraryId: number, folderPath: string): boolean {
+  return d.prepare('DELETE FROM deleted_folders WHERE library_id = ? AND path = ?').run(libraryId, folderPath).changes > 0
+}
+
+export function restoreFoldersDeleted(d: Database, libraryId: number, folderPaths: readonly string[]): number {
+  const remove = d.prepare('DELETE FROM deleted_folders WHERE library_id = ? AND path = ?')
+  return d.transaction(() => {
+    let restored = 0
+    for (const folderPath of folderPaths) {
+      if (remove.run(libraryId, folderPath).changes > 0) restored++
+    }
+    return restored
+  })()
+}
+
+/** 重新创建同名文件夹时清掉旧墓碑，避免新目录一创建就被隐藏。 */
+export function clearFolderTombstones(d: Database, libraryId: number, folderPath: string): void {
+  d.prepare('DELETE FROM deleted_folders WHERE library_id = ? AND (path = ? OR instr(path, ?) = 1)')
+    .run(libraryId, folderPath, `${folderPath}/`)
+}
+
+/** 文件夹改名/移动时把墓碑路径一起搬走，隐藏状态跟着目录走。 */
+export function renameDeletedFolders(d: Database, libraryId: number, from: string, to: string): void {
+  if (from === to) return
+  const rows = listDeletedFolders(d, libraryId)
+  const moved = rows.filter((path) => path === from || path.startsWith(`${from}/`))
+  if (moved.length === 0) return
+  d.transaction(() => {
+    d.prepare('DELETE FROM deleted_folders WHERE library_id = ? AND (path = ? OR instr(path, ?) = 1)')
+      .run(libraryId, from, `${from}/`)
+    const insert = d.prepare('INSERT OR IGNORE INTO deleted_folders(library_id, path) VALUES (?, ?)')
+    for (const path of moved) insert.run(libraryId, `${to}${path.slice(from.length)}`)
+  })()
+}
+
+/**
+ * 素材的目录链。子树被软删除后整段返回空，素材在界面里就是「未分类」；
+ * 物理 rel_path 不变，文件仍可正常读取。
+ */
+export function folderChainFor(relPath: string, deletedFolders: readonly string[]): string[] {
+  const hidden = new Set(deletedFolders)
+  const parts = relPath.split('/').filter(Boolean).slice(0, -1)
+  const chain: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const path = parts.slice(0, i + 1).join('/')
+    if (hidden.has(path)) return []
+    chain.push(path)
+  }
+  return chain
+}
+
 export function replaceFolderOrders(d: Database, libraryId: number, paths: readonly string[]): void {
   const clear = d.prepare('DELETE FROM folder_orders WHERE library_id = ?')
   const insert = d.prepare('INSERT INTO folder_orders(library_id, path, position) VALUES (?, ?, ?)')

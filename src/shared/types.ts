@@ -58,6 +58,8 @@ export interface AssetRow {
   palette: string
   imported_at: string
   folder_path: string | null
+  /** 已过滤软删除目录后的目录链;渲染层直接使用。 */
+  folders?: string[]
   tags: AssetTag[]
 }
 

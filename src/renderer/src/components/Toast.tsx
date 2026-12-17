@@ -47,7 +47,12 @@ export function Toast(): React.JSX.Element | null {
       aria-live="polite"
     >
       <Icon name={last.kind === 'warn' ? 'info' : 'check'} />
-      <span>{last.text}</span>
+      <span className="app-toast-text">{last.text}</span>
+      {last.keys?.length ? (
+        <span className="app-toast-keys" aria-label={`快捷键 ${last.keys.join('+')}`}>
+          {last.keys.map((key) => <kbd key={key}>{key}</kbd>)}
+        </span>
+      ) : null}
     </div>
   )
 }

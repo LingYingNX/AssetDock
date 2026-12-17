@@ -156,6 +156,16 @@ export function migrateSchema(d: Database.Database): void {
     // 文件变更后前缀对不上,扫描时自动重算。
     if (!columns('assets').includes('phash')) d.exec('ALTER TABLE assets ADD COLUMN phash TEXT')
   })
+  step(10, () => {
+    // 库内库迁移失败时 scopeFor 会回退到全局库,软删除墓碑表必须在这里也有一份,
+    // 否则 assets:list / folders:trash 会因 no such table 整条失败。
+    d.exec(`CREATE TABLE IF NOT EXISTS deleted_folders (
+      library_id INTEGER NOT NULL,
+      path TEXT NOT NULL,
+      deleted_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY(library_id, path)
+    )`)
+  })
 }
 
 export function getDb(): Database.Database {
@@ -175,6 +185,12 @@ export function openMemoryDb(): Database.Database {
     rel_path TEXT NOT NULL,
     purged_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY(library_id, rel_path)
+  )`)
+  d.exec(`CREATE TABLE IF NOT EXISTS deleted_folders (
+    library_id INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    deleted_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY(library_id, path)
   )`)
   d.exec('CREATE INDEX IF NOT EXISTS idx_assets_lib_imported ON assets(library_id, imported_at DESC, id DESC)')
   // source_index_id 的 ALTER 在 initDb 的 step(3) 里幂等执行,这里需单独补齐,

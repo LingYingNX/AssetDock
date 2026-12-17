@@ -20,7 +20,9 @@ describe('database schema migration', () => {
       expect(columns).toContain('slide_count')
       expect(columns).toContain('text_encoding')
       expect(columns).toContain('phash')
-      expect(db.pragma('user_version', { simple: true })).toBe(9)
+      expect(db.pragma('user_version', { simple: true })).toBe(10)
+      /* 库内库迁移失败时 scopeFor 回退到全局库,软删除墓碑表必须在这里也存在 */
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'deleted_folders'").get()).toBeDefined()
     } finally {
       db.close()
     }

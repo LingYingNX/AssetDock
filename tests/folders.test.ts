@@ -3,7 +3,10 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createLibraryFolder, exportLibraryAsset, insertCreatedFolderPath, listLibraryFolders, moveLibraryAsset, moveLibraryFolder, orderLibraryFolders, removeEmptyFolderChain, renameLibraryAsset, renameLibraryFolder, resolveLibraryFolder } from '../src/main/services/folders'
-import { deleteFolderTree, listFolderOrders, replaceFolderOrders, renameFolderOrders, upsertScanned } from '../src/main/services/store'
+import {
+  clearFolderTombstones, deleteFolderTree, folderChainFor, isPathInDeletedFolder, listDeletedFolders,
+  listFolderOrders, markFolderDeleted, replaceFolderOrders, renameFolderOrders, restoreFolderDeleted, upsertScanned
+} from '../src/main/services/store'
 import { openMemoryDb } from '../src/main/services/db'
 import { openMemoryLibDb } from '../src/main/services/libraryDb'
 
@@ -145,6 +148,62 @@ describe('library folders', () => {
     expect(db.prepare('SELECT rel_path FROM assets ORDER BY rel_path').all()).toEqual([{ rel_path: sibling.relPath }])
     expect(db.prepare('SELECT 1 FROM assets WHERE id = ?').get(child.assetId)).toBeUndefined()
     expect([...listFolderOrders(db, 1).keys()]).toEqual(['treehouse'])
+    db.close()
+  })
+
+  it('soft-deletes a folder subtree without removing assets and restores it', () => {
+    const db = openMemoryLibDb()
+    const entries = ['tree/a.png', 'tree/child/b.png', 'treehouse/c.png'].map((relPath, index) => ({
+      relPath,
+      name: relPath.split('/').pop()!,
+      type: 'image' as const,
+      format: 'PNG',
+      sizeBytes: 1,
+      mtimeMs: index + 1,
+      fingerprint: String(index + 1).padStart(20, 'b')
+    }))
+    upsertScanned(db, 1, entries)
+
+    markFolderDeleted(db, 1, 'tree')
+    const deleted = listDeletedFolders(db, 1)
+    expect(deleted).toEqual(['tree'])
+    expect(db.prepare('SELECT COUNT(*) AS count FROM assets').get()).toEqual({ count: 3 })
+    expect(folderChainFor('tree/a.png', deleted)).toEqual([])
+    expect(folderChainFor('tree/child/b.png', deleted)).toEqual([])
+    expect(folderChainFor('treehouse/c.png', deleted)).toEqual(['treehouse'])
+    expect(isPathInDeletedFolder('tree/child', deleted)).toBe(true)
+    expect(isPathInDeletedFolder('treehouse', deleted)).toBe(false)
+
+    expect(restoreFolderDeleted(db, 1, 'tree')).toBe(true)
+    expect(folderChainFor('tree/child/b.png', [])).toEqual(['tree', 'tree/child'])
+    expect(restoreFolderDeleted(db, 1, 'missing')).toBe(false)
+
+    markFolderDeleted(db, 1, 'tree')
+    clearFolderTombstones(db, 1, 'tree')
+    expect(listDeletedFolders(db, 1)).toEqual([])
+    db.close()
+  })
+
+  it('keeps folder tombstones working on the global fallback database', () => {
+    /* 库内库缺失或迁移失败时 scopeFor 回退到全局库:墓碑读写不能因此抛 no such table */
+    const db = openMemoryDb()
+    db.prepare('INSERT INTO libraries(id, name, path) VALUES (1, ?, ?)').run('lib', '/fallback')
+    const entry = {
+      relPath: 'tree/a.png',
+      name: 'a.png',
+      type: 'image' as const,
+      format: 'PNG',
+      sizeBytes: 1,
+      mtimeMs: 1,
+      fingerprint: '1'.padStart(20, 'c')
+    }
+    upsertScanned(db, 1, [entry])
+
+    expect(listDeletedFolders(db, 1)).toEqual([])
+    markFolderDeleted(db, 1, 'tree')
+    expect(listDeletedFolders(db, 1)).toEqual(['tree'])
+    expect(folderChainFor(entry.relPath, listDeletedFolders(db, 1))).toEqual([])
+    expect(restoreFolderDeleted(db, 1, 'tree')).toBe(true)
     db.close()
   })
 })

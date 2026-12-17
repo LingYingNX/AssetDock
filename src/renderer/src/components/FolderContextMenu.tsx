@@ -329,10 +329,10 @@ export function FolderContextMenu(): React.JSX.Element | null {
             type="button"
             role="menuitem"
             onMouseEnter={() => setSub(null)}
-            onClick={() => act(() => trashFolder(menu.path))}
+            onClick={() => act(() => trashFolder(styleTargets))}
           >
             <Icon name="trash" />
-            删除
+            {styleTargets.length > 1 ? `删除 ${styleTargets.length} 个文件夹` : '删除'}
           </button>
         </div>
       </div>

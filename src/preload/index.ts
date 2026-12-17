@@ -76,8 +76,12 @@ const api = {
       ipcRenderer.invoke('folders:create', libraryId, parentPath),
     open: (libraryId: number, path: string): Promise<{ ok: true } | { error: string }> =>
       ipcRenderer.invoke('folders:open', libraryId, path),
-    trash: (libraryId: number, path: string): Promise<{ ok: true; removedAssets: number } | { error: string }> =>
+    count: (libraryId: number, path: string | string[]): Promise<{ count: number } | { error: string }> =>
+      ipcRenderer.invoke('folders:count', libraryId, path),
+    trash: (libraryId: number, path: string | string[]): Promise<{ ok: true; affectedAssets: number; paths: string[] } | { error: string }> =>
       ipcRenderer.invoke('folders:trash', libraryId, path),
+    restore: (libraryId: number, path: string | string[]): Promise<{ ok: true; restored: number } | { error: string }> =>
+      ipcRenderer.invoke('folders:restore', libraryId, path),
     rename: (libraryId: number, path: string, name: string): Promise<{ path: string } | { error: string }> =>
       ipcRenderer.invoke('folders:rename', libraryId, path, name),
     move: (libraryId: number, source: string, target: string, placement: 'before' | 'after' | 'inside'): Promise<{ path: string } | { error: string }> =>

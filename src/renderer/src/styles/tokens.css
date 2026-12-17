@@ -121,6 +121,7 @@
   --field-line:transparent;
   --field-shadow:none;
   --menu-solid:#1B2430;
+  --popover-bg:rgba(27,36,48,.2);
   --tb-1:#1E1F22; --tb-2:#18191C; --tab-bg:rgba(255,255,255,.04);
   --scroll-thumb:rgba(255,255,255,.16); --scroll-thumb-hover:rgba(255,255,255,.28);
   color-scheme:dark;

@@ -57,10 +57,10 @@
 .tb-sep{width:1px;height:var(--ic-md);background:var(--line2);margin:0 4px}
 
 /* ============================ 右下角浮层堆叠 ============================ */
-/* 一次性提示固定在右下角;加载进度已移入素材工作区,二者不会再互相遮挡。
+/* 一次性提示固定在中间工作区右下角,不压右侧检查器;加载进度已移入同一区域。
    容器统一锚定,子元素只负责自身尺寸与过渡;容器不拦截指针。 */
-.overlay-stack{
-  position:fixed;right:18px;bottom:16px;z-index:60;
+.content>.overlay-stack{
+  position:absolute;right:18px;bottom:16px;z-index:60;
   display:flex;flex-direction:column;align-items:flex-end;gap:10px;
   pointer-events:none;
 }
@@ -108,14 +108,61 @@
    现在两态由 .show 驱动,元素的生命周期交给组件管。 */
 .app-toast{
   display:inline-flex;align-items:center;gap:8px;
-  max-width:320px;padding:9px 13px;border-radius:var(--r-md);
+  max-width:min(460px,calc(100vw - 48px));padding:9px 13px;border-radius:var(--r-md);
   font-size:var(--fs-body);color:var(--t1);
   pointer-events:none;
   opacity:0;transform:translateY(6px);
   transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out);
 }
+:root[data-theme="dark"] .app-toast{
+  background:var(--popover-bg);
+  -webkit-backdrop-filter:blur(18px) saturate(1.3);
+  backdrop-filter:blur(18px) saturate(1.3);
+}
 .app-toast.show{opacity:1;transform:none}
 .app-toast .ic{width:var(--ic-sm);height:var(--ic-sm);flex:none;color:var(--acc2)}
+.app-toast-text{min-width:0;line-height:1.35}
+.app-toast-keys{display:inline-flex;align-items:center;gap:3px;flex:none;margin-left:4px}
+.app-toast-keys kbd{
+  min-width:20px;height:19px;padding:0 5px;display:inline-grid;place-items:center;
+  border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;
+  background:var(--bg2);color:var(--t2);
+  font:600 var(--fs-micro)/1 var(--font-mono);font-variant-numeric:tabular-nums;
+}
 .app-toast.warn .ic{color:#B4232C}
 :root[data-theme="dark"] .app-toast.warn .ic,
 :root[data-theme="acrylic"] .app-toast.warn .ic{color:#FF9AA2}
+
+/* ============================ 应用内确认框 ============================ */
+.confirm-backdrop{
+  position:fixed;left:0;right:0;top:var(--h-title);bottom:0;z-index:120;
+  display:grid;place-items:center;
+  background:rgba(10,16,26,.36);
+  -webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);
+  -webkit-app-region:no-drag;
+}
+.confirm-card{
+  width:min(420px,calc(100vw - 48px));
+  padding:20px 22px 18px;border-radius:var(--r-l);
+  border:1px solid var(--line2);
+  box-shadow:0 18px 48px rgba(0,0,0,.30),inset 0 1px 0 var(--card-edge);
+}
+.confirm-head{display:flex;align-items:center;gap:10px}
+.confirm-icon{
+  width:30px;height:30px;flex:none;display:grid;place-items:center;border-radius:var(--r-sm);
+  background:var(--acc-soft);color:var(--acc2);
+}
+.confirm-icon.danger{background:var(--danger-soft);color:var(--danger)}
+.confirm-icon .ic{width:var(--ic-sm);height:var(--ic-sm)}
+.confirm-card h2{margin:0;font-size:var(--fs-sub);font-weight:600;color:var(--t1);line-height:1.35}
+.confirm-card p{margin:12px 0 18px;font-size:var(--fs-body);line-height:1.6;color:var(--t2)}
+.confirm-actions{display:flex;justify-content:flex-end;gap:8px}
+.confirm-btn{
+  min-width:78px;height:32px;padding:0 14px;border-radius:var(--r-sm);
+  border:1px solid var(--line2);background:var(--bg2);color:var(--t1);
+  font-size:var(--fs-body);cursor:pointer;
+}
+.confirm-btn:hover{background:var(--bg3)}
+.confirm-btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.confirm-btn.primary:hover{filter:brightness(1.05)}
+.confirm-btn.primary.danger{background:var(--danger);border-color:var(--danger)}

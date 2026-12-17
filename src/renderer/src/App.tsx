@@ -3,6 +3,7 @@ import { useUI, restoreUiPrefs } from './store/ui'
 import { isEditableTarget } from './data/focus-scope'
 import { COLW_MAX, COLW_MIN } from './data/colw'
 import { createFrameBatcher, mergeAssetDelta, toAssetDelta, type AssetDelta } from './data/frame-batch'
+import { markThumbReady } from './data/thumb-ready'
 import { SvgDefs } from './components/Icons'
 
 // dev 下暴露 store 供无头验证脚本断言
@@ -24,6 +25,7 @@ import { LibraryRecovery } from './components/LibraryRecovery'
 import { DedupDialog } from './components/DedupDialog'
 import { ThumbProgress } from './components/ThumbProgress'
 import { Toast } from './components/Toast'
+import { ConfirmDialog } from './components/ConfirmDialog'
 
 export default function App(): React.JSX.Element {
   /**
@@ -121,7 +123,7 @@ export default function App(): React.JSX.Element {
     )
     const un4 = window.windowApi.on('thumbs:progress', (p) => {
       const d = p as { libraryId: number; phase: string; done: number; total: number; fingerprint?: string }
-      if (d.fingerprint) useUI.getState().markThumbReady(d.fingerprint)
+      if (d.fingerprint) markThumbReady(d.fingerprint)
       /* 启动时会同时预热多个库;中央进度只属于当前页,否则会被后台库互相覆盖。 */
       const st = useUI.getState()
       const activeLibraryId = st.tabs.find((t) => t.id === st.activeTabId)?.libraryId ?? null
@@ -182,6 +184,7 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const st = useUI.getState()
+      if (st.confirmRequest) return
 
       /* Esc 与 Ctrl F 在任何上下文都成立:焦点在输入框里也要能关掉菜单/灯箱、跳回搜索 */
       if (e.key === 'Escape') {
@@ -202,6 +205,12 @@ export default function App(): React.JSX.Element {
       /* 可编辑控件与模态对话框内:方向键、Enter、Space、Del 属于输入语义,
          不拦截也不 preventDefault,否则要么吃掉文本编辑,要么误触预览/删除 */
       if (isEditableTarget(e.target as Element | null)) return
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        if (st.undoFolderDelete()) {
+          e.preventDefault()
+          return
+        }
+      }
       /* Enter/Space 在按钮/菜单项上属于该控件自己的激活语义,不能升级成打开素材/切换选中 */
       if (e.key === 'Enter' || e.key === ' ') {
         const control = (e.target as Element | null)?.closest?.(
@@ -367,6 +376,10 @@ export default function App(): React.JSX.Element {
           {/* 加载进度挂在素材工作区内:绝对定位在中央偏下,不占布局也不拦截指针。
               灯箱(z-index 80)与投放层(70)会自然盖住它,不需要额外的显隐判断。 */}
           <ThumbProgress />
+          {/* 操作提示固定在中间工作区右下角，不压右侧检查器 */}
+          <div className="overlay-stack">
+            <Toast />
+          </div>
           <DropZone active={mode === 'library' && !lightboxId} />
           {/* 灯箱只覆盖工作区(侧栏与检查器保持可用),全屏时才扩到整窗 */}
           <Lightbox />
@@ -377,10 +390,7 @@ export default function App(): React.JSX.Element {
       <FolderContextMenu />
       <PreferencesDialog />
       <DedupDialog />
-      {/* 一次性提示固定在右下角;加载进度已经移入工作区,两者不会再互相遮挡。 */}
-      <div className="overlay-stack">
-        <Toast />
-      </div>
+      <ConfirmDialog />
     </div>
   )
 }

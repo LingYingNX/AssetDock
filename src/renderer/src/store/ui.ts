@@ -301,15 +301,33 @@ export async function restoreUiPrefs(): Promise<void> {
 
 }
 
+/** rel_path → 层级目录链（sub、sub/inner）；软删除过滤由主进程随行下发 */
+export function foldersFromRelPath(relPath: string): string[] {
+  const parts = relPath.split('/').filter(Boolean).slice(0, -1)
+  return parts.map((_, i) => parts.slice(0, i + 1).join('/'))
+}
+
+/** 多选删除时去掉重复项与已被父目录覆盖的子目录，避免同一素材被处理两次。 */
+function normalizeFolderTargets(paths: readonly string[]): string[] {
+  const unique = [...new Set(paths.filter((path) => typeof path === 'string' && path !== ''))]
+    .sort((a, b) => a.length - b.length)
+  const targets: string[] = []
+  for (const path of unique) {
+    if (targets.some((parent) => path === parent || path.startsWith(`${parent}/`))) continue
+    targets.push(path)
+  }
+  return targets
+}
+
+function isUnderAnyFolder(path: string | null | undefined, folders: readonly string[]): boolean {
+  return !!path && folders.some((folder) => path === folder || path.startsWith(`${folder}/`))
+}
+
 /** 主进程资产行 → Asset */
 function rowToAsset(r: Record<string, unknown>): Asset {
   const tags = (r.tags as { name: string; color: string }[]) ?? []
   const relPath = String(r.rel_path ?? '')
-  const folderChain = (path: string): string[] => {
-    const parts = path.split('/').filter(Boolean).slice(0, -1)
-    return parts.map((_, i) => parts.slice(0, i + 1).join('/'))
-  }
-  const folders = folderChain(relPath)
+  const folders = Array.isArray(r.folders) ? (r.folders as string[]) : foldersFromRelPath(relPath)
   const fingerprint = encodeURIComponent(String(r.fingerprint ?? ''))
   // 网格卡片走 640px 缩略图缓存(?thumb=1);回收站素材入库时已清理缩略图,不再请求它
   const originalUrl = `media://${r.library_id as number}/${encodeURIComponent(relPath)}?v=${fingerprint}`
@@ -378,6 +396,13 @@ function withSelection(ids: string[]): { selectedIds: string[]; selectedSet: Rea
   return { selectedIds: ids, selectedSet: new Set(ids) }
 }
 
+export interface FolderUndoEntry {
+  libraryId: number
+  paths: string[]
+  label: string
+  count: number
+}
+
 interface UIState {
   /* 已绑定库列表(「+」菜单与引导卡共用) */
   libraries: { id: number; name: string; path: string; exists?: boolean }[]
@@ -409,12 +434,13 @@ interface UIState {
   setTransferProgress: (p: { libraryId: number; done: number; total: number } | null) => void
   purgeProgress: { libraryId: number; done: number; total: number; label: string } | null
   setPurgeProgress: (p: { libraryId: number; done: number; total: number; label: string } | null) => void
-  /** 指纹 → 完成序号：懒生成占位必须先有这一跳，浏览器才会换 URL 重取真实图。 */
-  thumbRevisions: Record<string, number>
-  markThumbReady: (fingerprint: string) => void
+  /** 应用内确认框；不使用系统 window.confirm，外观跟随当前主题 */
+  confirmRequest: { title: string; message: string; confirmLabel: string; tone: 'danger' | 'normal' } | null
+  askConfirm: (request: { title: string; message: string; confirmLabel?: string; tone?: 'danger' | 'normal' }) => Promise<boolean>
+  resolveConfirm: (ok: boolean) => void
   /** 一次性操作提示(复制/重命名等);自动消失,null 表示无提示 */
-  toast: { text: string; kind: 'ok' | 'warn' } | null
-  showToast: (text: string, kind?: 'ok' | 'warn') => void
+  toast: { text: string; kind: 'ok' | 'warn'; keys?: string[] } | null
+  showToast: (text: string, kind?: 'ok' | 'warn', keys?: string[]) => void
   setAssets: (list: Asset[]) => void
   /** S1-7:assets:changed 携带 assetIds 时按 id 增量合并;缺省数组退全量 reload */
   applyAssetDelta: (libraryId: number, assetIds?: number[]) => void
@@ -438,7 +464,10 @@ interface UIState {
   beginFolderRename: (path: string) => void
   moveFolder: (source: string, target: string, placement: 'before' | 'after' | 'inside') => void
   moveFolderToLibrary: (sourceLibraryId: number, path: string, targetLibraryId: number, destFolder?: string) => void
-  trashFolder: (path: string) => void
+  trashFolder: (path: string | string[]) => void
+  /** 最近删除的文件夹栈；Ctrl+Z 从栈顶恢复 */
+  folderUndoStack: FolderUndoEntry[]
+  undoFolderDelete: () => boolean
   /** 侧栏文件夹多选(带库 id:切库不会把旧库的选中带过来) */
   folderSelection: { libraryId: number; paths: string[]; anchor: string | null } | null
   clickFolder: (
@@ -576,6 +605,8 @@ let tabSeq = 0
 let reloadSeq = 0
 /** 增量请求自己的序号:不能与全量共用,否则一条增量会把正在飞的全量结果顶掉 */
 let deltaSeq = 0
+/** 当前应用内确认框的 resolver；同时只允许一个，新的请求会把旧的按取消处理 */
+let confirmResolve: ((ok: boolean) => void) | null = null
 /** 每个打开过的库最近一次完整 assets:切回时先画缓存,不必再等几十 MB IPC */
 const assetCache = new Map<number, Asset[]>()
 /** 缓存上限:大库一份就是几十 MB,开过的库不能无限累积 */
@@ -912,17 +943,29 @@ export const useUI = create<UIState>((set, get) => {
     setTransferProgress: (p) => set({ transferProgress: p }),
     purgeProgress: null,
     setPurgeProgress: (p) => set({ purgeProgress: p }),
-    thumbRevisions: {},
-    markThumbReady: (fingerprint) => set((s) => ({
-      thumbRevisions: {
-        ...s.thumbRevisions,
-        [fingerprint]: (s.thumbRevisions[fingerprint] ?? 0) + 1
-      }
-    })),
+    confirmRequest: null,
+    askConfirm: (request) => new Promise<boolean>((resolve) => {
+      confirmResolve?.(false)
+      confirmResolve = resolve
+      set({
+        confirmRequest: {
+          title: request.title,
+          message: request.message,
+          confirmLabel: request.confirmLabel ?? '确定',
+          tone: request.tone ?? 'normal'
+        }
+      })
+    }),
+    resolveConfirm: (ok) => {
+      const resolve = confirmResolve
+      confirmResolve = null
+      set({ confirmRequest: null })
+      resolve?.(ok)
+    },
     toast: null,
     /** 一次性提示:定时清空,并让后一条覆盖前一条 */
-    showToast: (text, kind = 'ok') => {
-      set({ toast: { text, kind } })
+    showToast: (text, kind = 'ok', keys) => {
+      set({ toast: { text, kind, ...(keys && keys.length > 0 ? { keys } : {}) } })
       const current = get().toast
       window.setTimeout(() => {
         if (get().toast === current) set({ toast: null })
@@ -1148,6 +1191,7 @@ export const useUI = create<UIState>((set, get) => {
     folderEditPath: null,
     folderStyles: {},
     folderSelection: null,
+    folderUndoStack: [],
     collapsedFolders: [],
     toggleFolderCollapsed: (path) => {
       set((s) => ({
@@ -1384,33 +1428,21 @@ export const useUI = create<UIState>((set, get) => {
     clearFolderSelection: () => {
       if (get().folderSelection) set({ folderSelection: null })
     },
-    trashFolder: (path) => {
+    trashFolder: (input) => {
+      const requested = normalizeFolderTargets(Array.isArray(input) ? input : [input])
+      if (requested.length === 0) return
       const t = get().tabs.find((x) => x.id === get().activeTabId)
       const libraryId = t?.libraryId
       if (libraryId == null) return
       set({ folderCtxMenu: null })
-      const prefix = `${path}/`
-      const affectedAssets = get().assets.filter(
-        (asset) => asset.libraryId === libraryId && (asset.relPath ?? '').startsWith(prefix)
-      )
-      const affected = affectedAssets.length
-      const deletedIds = new Set(affectedAssets.map((asset) => asset.id))
-      const label = path.split('/').pop() ?? path
-      if (!window.confirm(
-        `将「${label}」及其全部内容移入系统回收站？素材库会移除该目录下 ${affected} 条素材记录与派生缓存。`
-      )) return
-
-      const clearDeletedState = (s: ReturnType<typeof useUI.getState>): Partial<ReturnType<typeof useUI.getState>> => {
+      const single = requested.length === 1
+      const label = single ? requested[0].split('/').pop() ?? requested[0] : `${requested.length} 个文件夹`
+      const clearFolderState = (s: ReturnType<typeof useUI.getState>): Partial<ReturnType<typeof useUI.getState>> => {
         const activeFolder = s.nav.startsWith('folder:') ? s.nav.slice('folder:'.length) : null
-        const selectedIds = s.selectedIds.filter((id) => !deletedIds.has(id))
-        const activeId = s.activeId && deletedIds.has(s.activeId) ? null : s.activeId
-        const focusedCardId = s.focusedCardId && deletedIds.has(s.focusedCardId) ? null : s.focusedCardId
-        const selectionAnchorId =
-          s.selectionAnchorId && deletedIds.has(s.selectionAnchorId) ? null : s.selectionAnchorId
-        const leavingFolder = activeFolder === path || !!activeFolder?.startsWith(prefix)
+        const leavingFolder = isUnderAnyFolder(activeFolder, requested)
         let folderSelection = s.folderSelection
         if (folderSelection?.libraryId === libraryId) {
-          const paths = folderSelection.paths.filter((item) => item !== path && !item.startsWith(prefix))
+          const paths = folderSelection.paths.filter((item) => !isUnderAnyFolder(item, requested))
           folderSelection = leavingFolder || paths.length === 0
             ? null
             : {
@@ -1420,43 +1452,108 @@ export const useUI = create<UIState>((set, get) => {
               }
         }
         return {
-          ...withSelection(selectedIds),
-          activeId,
-          focusedCardId,
-          selectionAnchorId,
-          renaming: s.renaming && (!s.activeId || !deletedIds.has(s.activeId)),
-          nav: leavingFolder ? 'all' : s.nav,
+          /* 素材没有消失，只是从目录树回到未分类；选中与灯箱都保留。 */
+          nav: leavingFolder ? 'untagged' : s.nav,
           folderSelection,
-          folderEditPath:
-            s.folderEditPath === path || s.folderEditPath?.startsWith(prefix) ? null : s.folderEditPath,
-          collapsedFolders: s.collapsedFolders.filter((item) => item !== path && !item.startsWith(prefix)),
-          lightboxId: s.lightboxId && deletedIds.has(s.lightboxId) ? null : s.lightboxId,
-          cssDirty: s.lightboxId && deletedIds.has(s.lightboxId) ? false : s.cssDirty
+          folderEditPath: isUnderAnyFolder(s.folderEditPath, requested) ? null : s.folderEditPath,
+          collapsedFolders: s.collapsedFolders.filter((item) => !isUnderAnyFolder(item, requested))
         }
       }
-
-      void window.windowApi.folders.trash(libraryId, path).then((r) => {
+      void (async () => {
+        const counted = await window.windowApi.folders.count(libraryId, requested).catch(() => null)
+        if (!counted || 'error' in counted) {
+          get().showToast(counted && 'error' in counted ? counted.error : '无法读取文件夹内容', 'warn')
+          return
+        }
+        if (counted.count > 0) {
+          const ok = await get().askConfirm({
+            title: single ? `删除文件夹「${label}」？` : `删除 ${requested.length} 个文件夹？`,
+            message: `其中的 ${counted.count} 个素材会回到「未分类」。删除后可按 Ctrl+Z 撤回，素材和文件夹都会回到原位。`,
+            confirmLabel: '删除',
+            tone: 'danger'
+          })
+          if (!ok) return
+        }
+        const r = await window.windowApi.folders.trash(libraryId, requested).catch(() => null)
+        if (!r || 'error' in r) {
+          get().showToast(r && 'error' in r ? r.error : '删除文件夹失败,请重试', 'warn')
+          return
+        }
+        const deletedPaths = r.paths.length > 0 ? r.paths : requested
+        set((s) => {
+          const folderPaths = s.folderPaths.filter((item) => !isUnderAnyFolder(item, deletedPaths))
+          const physicalFolderPaths = s.physicalFolderPaths.filter((item) => !isUnderAnyFolder(item, deletedPaths))
+          return {
+            ...clearFolderState(s),
+            assets: s.assets.map((asset) =>
+              asset.libraryId === libraryId && isUnderAnyFolder(asset.relPath, deletedPaths)
+                ? { ...asset, folders: [] }
+                : asset
+            ),
+            folderPaths,
+            physicalFolderPaths,
+            folderUndoStack: [...s.folderUndoStack, { libraryId, paths: deletedPaths, label, count: r.affectedAssets }].slice(-20)
+          }
+        })
+        const cached = assetCache.get(libraryId)
+        if (cached) {
+          assetCache.set(libraryId, cached.map((asset) =>
+            asset.libraryId === libraryId && isUnderAnyFolder(asset.relPath, deletedPaths)
+              ? { ...asset, folders: [] }
+              : asset
+          ))
+        }
+        const stale = folderCache.get(libraryId)
+        if (stale) folderCache.set(libraryId, stale.filter((item) => !isUnderAnyFolder(item, deletedPaths)))
+        get().showToast(
+          r.affectedAssets > 0
+            ? `已删除「${label}」，${r.affectedAssets} 个素材已回到未分类`
+            : `已删除「${label}」`,
+          'ok',
+          ['Ctrl', 'Z']
+        )
+      })()
+    },
+    undoFolderDelete: () => {
+      const entry = get().folderUndoStack[get().folderUndoStack.length - 1]
+      if (!entry) return false
+      set((s) => ({ folderUndoStack: s.folderUndoStack.slice(0, -1) }))
+      const activeLibraryId = get().tabs.find((x) => x.id === get().activeTabId)?.libraryId ?? null
+      void window.windowApi.folders.restore(entry.libraryId, entry.paths).then(async (r) => {
         if ('error' in r) {
+          set((s) => ({ folderUndoStack: [...s.folderUndoStack, entry].slice(-20) }))
           get().showToast(r.error, 'warn')
+          return
+        }
+        if (activeLibraryId !== entry.libraryId) {
+          dirtyLibraries.add(entry.libraryId)
+          get().showToast(`已恢复「${entry.label}」`)
+          return
+        }
+        const folders = await window.windowApi.folders.list(entry.libraryId).catch(() => null)
+        if (!folders || !('paths' in folders)) {
           get().reloadActiveLibrary()
           return
         }
-        set((s) => {
-          const folderStyles = Object.fromEntries(
-            Object.entries(s.folderStyles).filter(([item]) => item !== path && !item.startsWith(prefix))
-          )
-          folderStyleCache.set(libraryId, folderStyles)
-          return { ...clearDeletedState(s), folderStyles }
-        })
-        /* 整棵子树已删:缓存先扣掉这些路径,不用重读盘也不会留着幽灵目录 */
-        const stale = folderCache.get(libraryId)
-        if (stale) folderCache.set(libraryId, stale.filter((item) => item !== path && !item.startsWith(prefix)))
-        get().showToast(r.removedAssets > 0 ? `已移入回收站，移除 ${r.removedAssets} 条素材记录` : '已移入回收站')
-        get().reloadActiveLibrary()
+        const paths = folders.paths
+        const restoreAsset = (asset: Asset): Asset =>
+          asset.libraryId === entry.libraryId && isUnderAnyFolder(asset.relPath, entry.paths)
+            ? { ...asset, folders: foldersFromRelPath(asset.relPath ?? '').filter((item) => paths.includes(item)) }
+            : asset
+        set((s) => ({
+          folderPaths: paths,
+          physicalFolderPaths: paths,
+          assets: s.assets.map(restoreAsset)
+        }))
+        folderCache.set(entry.libraryId, paths)
+        const cached = assetCache.get(entry.libraryId)
+        if (cached) assetCache.set(entry.libraryId, cached.map(restoreAsset))
+        get().showToast(`已恢复「${entry.label}」`)
       }).catch(() => {
-        get().showToast('删除文件夹失败,请重试', 'warn')
-        get().reloadActiveLibrary()
+        set((s) => ({ folderUndoStack: [...s.folderUndoStack, entry].slice(-20) }))
+        get().showToast('恢复文件夹失败,请重试', 'warn')
       })
+      return true
     },
     moveAssetsToFolder: (assetIds, folder) => {
       const t = get().tabs.find((x) => x.id === get().activeTabId)
@@ -1850,8 +1947,8 @@ export const useUI = create<UIState>((set, get) => {
      */
     clickCard: (id, options) =>
       set((s) => {
-        const order = options?.order ?? s.assets.map((a) => a.id)
         if (options?.shift) {
+          const order = options.order ?? s.assets.map((a) => a.id)
           const anchor = s.selectionAnchorId ?? id
           const start = order.indexOf(anchor)
           const end = order.indexOf(id)

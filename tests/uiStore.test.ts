@@ -234,15 +234,17 @@ describe('UI store', () => {
     expect(move).not.toHaveBeenCalled()
   })
 
-  it('clears selection state that belonged to a trashed folder tree', async () => {
-    const trash = vi.fn().mockResolvedValue({ ok: true, removedAssets: 2 })
-    const reload = vi.fn()
-    vi.stubGlobal('window', { confirm: () => true, windowApi: { folders: { trash } } })
+  it('moves a trashed folder tree to uncategorized and keeps it undoable', async () => {
+    const count = vi.fn().mockResolvedValue({ count: 3 })
+    const trash = vi.fn().mockResolvedValue({ ok: true, affectedAssets: 3, paths: ['tree', 'treehouse'] })
+    vi.stubGlobal('window', { confirm: () => true, windowApi: { folders: { count, trash } } })
     const { useUI } = await import('../src/renderer/src/store/ui')
     useUI.setState({
       tabs: [{ id: 'library-1', name: 'Library', libraryId: 1 }],
       activeTabId: 'library-1',
       nav: 'folder:tree',
+      folderPaths: ['tree', 'tree/child', 'treehouse'],
+      physicalFolderPaths: ['tree', 'tree/child', 'treehouse'],
       folderSelection: { libraryId: 1, paths: ['tree'], anchor: 'tree' },
       folderEditPath: 'tree/child',
       collapsedFolders: ['tree', 'tree/child', 'treehouse'],
@@ -260,26 +262,56 @@ describe('UI store', () => {
       lightboxId: 'a1',
       cssDirty: true,
       showToast: vi.fn(),
-      reloadActiveLibrary: reload
+      askConfirm: async () => true
     })
 
-    useUI.getState().trashFolder('tree')
+    useUI.getState().trashFolder(['tree', 'treehouse'])
 
-    await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+    await vi.waitFor(() => expect(useUI.getState().folderUndoStack).toHaveLength(1))
     const state = useUI.getState()
-    expect(trash).toHaveBeenCalledWith(1, 'tree')
-    expect(state.selectedIds).toEqual(['a3'])
-    expect([...state.selectedSet]).toEqual(['a3'])
-    expect(state.selectionAnchorId).toBeNull()
-    expect(state.activeId).toBeNull()
-    expect(state.focusedCardId).toBeNull()
-    expect(state.renaming).toBe(false)
-    expect(state.lightboxId).toBeNull()
-    expect(state.cssDirty).toBe(false)
-    expect(state.nav).toBe('all')
+    expect(count).toHaveBeenCalledWith(1, ['tree', 'treehouse'])
+    expect(trash).toHaveBeenCalledWith(1, ['tree', 'treehouse'])
+    expect(state.assets.find((asset) => asset.id === 'a1')?.folders).toEqual([])
+    expect(state.assets.find((asset) => asset.id === 'a2')?.folders).toEqual([])
+    expect(state.assets.find((asset) => asset.id === 'a3')?.folders).toEqual([])
+    expect(state.selectedIds).toEqual(['a1', 'a3'])
+    expect([...state.selectedSet]).toEqual(['a1', 'a3'])
+    expect(state.selectionAnchorId).toBe('a1')
+    expect(state.activeId).toBe('a1')
+    expect(state.focusedCardId).toBe('a1')
+    expect(state.renaming).toBe(true)
+    expect(state.lightboxId).toBe('a1')
+    expect(state.cssDirty).toBe(true)
+    expect(state.nav).toBe('untagged')
+    expect(state.folderPaths).toEqual([])
     expect(state.folderSelection).toBeNull()
     expect(state.folderEditPath).toBeNull()
-    expect(state.collapsedFolders).toEqual(['treehouse'])
+    expect(state.collapsedFolders).toEqual([])
+    expect(state.folderUndoStack[0].paths).toEqual(['tree', 'treehouse'])
+    useUI.setState({ cssDirty: false, lightboxId: null })
+  })
+
+  it('restores a soft-deleted folder and puts its assets back in the folder chain', async () => {
+    const restore = vi.fn().mockResolvedValue({ ok: true })
+    const list = vi.fn().mockResolvedValue({ paths: ['tree', 'tree/child', 'treehouse'] })
+    vi.stubGlobal('window', { windowApi: { folders: { restore, list } } })
+    const { useUI } = await import('../src/renderer/src/store/ui')
+    const a1 = { id: 'a1', libraryId: 1, relPath: 'tree/a.png', type: 'image' as const, format: 'JPG' as const, name: 'a', sizeBytes: 1, importedAt: '2026-09-05T00:00', rating: 0 as const, favorite: false, tags: [], folders: [], note: '', palette: [] }
+    useUI.setState({
+      tabs: [{ id: 'library-1', name: 'Library', libraryId: 1 }],
+      activeTabId: 'library-1',
+      folderPaths: ['treehouse'],
+      physicalFolderPaths: ['treehouse'],
+      assets: [a1],
+      folderUndoStack: [{ libraryId: 1, paths: ['tree'], label: 'tree', count: 1 }],
+      showToast: vi.fn()
+    })
+
+    expect(useUI.getState().undoFolderDelete()).toBe(true)
+    await vi.waitFor(() => expect(useUI.getState().folderPaths).toEqual(['tree', 'tree/child', 'treehouse']))
+    expect(restore).toHaveBeenCalledWith(1, ['tree'])
+    expect(useUI.getState().assets[0].folders).toEqual(['tree'])
+    expect(useUI.getState().folderPaths).toEqual(['tree', 'tree/child', 'treehouse'])
   })
 
   it('shows the storage fallback warning after creating a library', async () => {

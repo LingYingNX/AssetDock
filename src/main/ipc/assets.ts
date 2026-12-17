@@ -3,10 +3,13 @@ import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { getDb } from '../services/db'
 import {
-  addTag, removeTag, clearTags, applyMovedAssets, deleteFolderTree, renameAssetFolder, renameFolderOrders, renameFolderStyles,
+  addTag, removeTag, clearTags, applyMovedAssets, renameAssetFolder, renameFolderOrders, renameFolderStyles,
   pruneFolderStyles,
   listFolderOrders, replaceFolderOrders, listFolderStyles, setFolderStyles, listAssetPage, updateAsset, getLibrary, sanitizeAssetPatch, assetById,
-  upsertScanned, addPurgedPaths, clearPurgedPaths, getAppState, trashAssets, type AssetPatch
+  upsertScanned, addPurgedPaths, clearPurgedPaths, getAppState, trashAssets, type AssetPatch,
+  listDeletedFolders, isPathInDeletedFolder, markFoldersDeleted,
+  restoreFoldersDeleted, clearFolderTombstones,
+  renameDeletedFolders, folderChainFor
 } from '../services/store'
 import { ensureLibraryStorage, hasLibDb } from '../services/libraryDb'
 import {
@@ -195,7 +198,9 @@ export function registerAssetsIpc(): void {
       const cached = cachedFolderList(libraryId)
       if (cached) return { paths: cached }
       const physical = await listLibraryFolders(s.libPath)
+      const hidden = listDeletedFolders(s.db, libraryId)
       const paths = orderLibraryFolders(physical, listFolderOrders(s.db, libraryId))
+        .filter((path) => !isPathInDeletedFolder(path, hidden))
       cacheFolderList(libraryId, paths)
       return { paths }
     } catch {
@@ -231,7 +236,9 @@ export function registerAssetsIpc(): void {
     try {
       const requested = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string' && p !== '') : []
       // 只接受当前真实存在的目录:过期路径(切库残留、刚被删掉的目录)不许写进库
-      const known = cachedFolderList(libraryId) ?? await listLibraryFolders(s.libPath)
+      const hidden = listDeletedFolders(s.db, libraryId)
+      const known = (cachedFolderList(libraryId) ?? await listLibraryFolders(s.libPath))
+        .filter((path) => !isPathInDeletedFolder(path, hidden))
       if (!cachedFolderList(libraryId)) cacheFolderList(libraryId, known)
       const ok = setFolderStyles(s.db, libraryId, requested.filter((path) => known.includes(path)), { icon, color })
       return ok ? { ok: true } : { error: '没有可设置的文件夹' }
@@ -239,6 +246,7 @@ export function registerAssetsIpc(): void {
       releaseScope(s)
     }
   })
+
   ipcMain.handle('folders:create', async (_e, libraryId: number, parentPath = '') => {
     const root = libRootOf(libraryId)
     const s = scopeFor(libraryId)
@@ -246,13 +254,15 @@ export function registerAssetsIpc(): void {
     if (typeof parentPath !== 'string') return { error: '父文件夹无效' }
     try {
       const path = await withoutRootWatcher(libraryId, root, () => createLibraryFolder(root, parentPath))
+      clearFolderTombstones(s.db, libraryId, path)
       const ordered = insertCreatedFolderPath(
         orderLibraryFolders(await listLibraryFolders(root), listFolderOrders(s.db, libraryId)),
         path,
         parentPath
       )
       replaceFolderOrders(s.db, libraryId, ordered)
-      cacheFolderList(libraryId, ordered)
+      const hidden = listDeletedFolders(s.db, libraryId)
+      cacheFolderList(libraryId, ordered.filter((item) => !isPathInDeletedFolder(item, hidden)))
       send('assets:changed', { libraryId })
       return { path }
     } catch (error) {
@@ -279,29 +289,58 @@ export function registerAssetsIpc(): void {
     }
   })
 
-  ipcMain.handle('folders:trash', async (_e, libraryId: number, relPath: string) => {
+  ipcMain.handle('folders:trash', async (_e, libraryId: number, relPath: string | string[]) => {
     const root = libRootOf(libraryId)
     const s = scopeFor(libraryId)
     if (!root || !s) return { error: '素材库不存在' }
     try {
+      const paths = [...new Set((Array.isArray(relPath) ? relPath : [relPath]).filter((path) => typeof path === 'string' && path))]
+      if (paths.length === 0) return { error: '没有可删除的文件夹' }
       const physical = await listLibraryFolders(root)
-      if (!physical.includes(relPath)) return { error: '只能删除资源库中的本地文件夹' }
-      const real = await resolveLibraryFolder(root, relPath)
-      let removedAssets = 0
-      await withoutRootWatcher(libraryId, root, async () => {
-        await shell.trashItem(real)
-        const deleted = deleteFolderTree(s.db, libraryId, relPath)
-        removedAssets = deleted.assets
-        await removeThumbsIfUnused(s.libPath, s.db, libraryId, deleted.fingerprints).catch(() => 0)
-        for (const fingerprint of deleted.fingerprints) {
-          await removeDocumentPreviewIfUnused(s.libPath, s.db, libraryId, fingerprint).catch(() => undefined)
-        }
-      })
-      send('assets:changed', { libraryId })
+      if (paths.some((path) => !physical.includes(path))) return { error: '只能删除资源库中的本地文件夹' }
+      const prefixes = paths.map((path) => `${path}/`)
+      const affectedAssets = (s.db
+        .prepare(`SELECT COUNT(*) AS count FROM assets WHERE library_id = ? AND deleted_at IS NULL AND (${prefixes.map(() => 'instr(rel_path, ?) = 1').join(' OR ')})`)
+        .get(libraryId, ...prefixes) as { count: number }).count
+      markFoldersDeleted(s.db, libraryId, paths)
       invalidateFolderList(libraryId)
-      return { ok: true, removedAssets }
+      return { ok: true, affectedAssets, paths }
     } catch (error) {
-      return { error: error instanceof Error ? error.message : '无法将文件夹移入回收站' }
+      return { error: error instanceof Error ? error.message : '无法删除文件夹' }
+    } finally {
+      releaseScope(s)
+    }
+  })
+
+  ipcMain.handle('folders:count', (_e, libraryId: number, relPath: string | string[]) => {
+    const s = scopeFor(libraryId)
+    if (!s) return { error: '素材库不存在' }
+    try {
+      const paths = [...new Set((Array.isArray(relPath) ? relPath : [relPath]).filter((path) => typeof path === 'string' && path))]
+      if (paths.length === 0) return { count: 0 }
+      const prefixes = paths.map((path) => `${path}/`)
+      const count = (s.db
+        .prepare(`SELECT COUNT(*) AS count FROM assets WHERE library_id = ? AND deleted_at IS NULL AND (${prefixes.map(() => 'instr(rel_path, ?) = 1').join(' OR ')})`)
+        .get(libraryId, ...prefixes) as { count: number }).count
+      return { count }
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : '无法统计文件夹内容' }
+    } finally {
+      releaseScope(s)
+    }
+  })
+
+  ipcMain.handle('folders:restore', async (_e, libraryId: number, relPath: string | string[]) => {
+    const s = scopeFor(libraryId)
+    if (!s) return { error: '素材库不存在' }
+    try {
+      const paths = [...new Set((Array.isArray(relPath) ? relPath : [relPath]).filter((path) => typeof path === 'string' && path))]
+      const restored = restoreFoldersDeleted(s.db, libraryId, paths)
+      if (restored === 0) return { error: '没有可恢复的文件夹' }
+      invalidateFolderList(libraryId)
+      return { ok: true, restored }
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : '无法恢复文件夹' }
     } finally {
       releaseScope(s)
     }
@@ -317,6 +356,7 @@ export function registerAssetsIpc(): void {
       renameAssetFolder(s.db, libraryId, relPath, path)
       renameFolderOrders(s.db, libraryId, relPath, path)
       renameFolderStyles(s.db, libraryId, relPath, path)
+      renameDeletedFolders(s.db, libraryId, relPath, path)
       invalidateFolderList(libraryId)
       send('assets:changed', { libraryId })
       return { path }
@@ -370,6 +410,7 @@ export function registerAssetsIpc(): void {
         ordersRenamed = true
         renameFolderStyles(s.db, libraryId, sourcePath, path)
         stylesRenamed = true
+        renameDeletedFolders(s.db, libraryId, sourcePath, path)
       }
       const ordered = moveFolderBlock(
         orderLibraryFolders(await listLibraryFolders(root), listFolderOrders(s.db, libraryId)),
@@ -378,7 +419,8 @@ export function registerAssetsIpc(): void {
         placement
       )
       replaceFolderOrders(s.db, libraryId, ordered)
-      cacheFolderList(libraryId, ordered)
+      const hidden = listDeletedFolders(s.db, libraryId)
+      cacheFolderList(libraryId, ordered.filter((item) => !isPathInDeletedFolder(item, hidden)))
       // 缩略图按指纹命名,文件夹移动后文件继续有效,只需同步清单里的路径记录
       if (path !== sourcePath) {
         const moved = s.db.prepare('SELECT fingerprint, rel_path FROM assets WHERE library_id = ? AND rel_path LIKE ?').all(libraryId, sourcePath + '/%') as { fingerprint: string; rel_path: string }[]
@@ -395,6 +437,7 @@ export function registerAssetsIpc(): void {
         }
         if (ordersRenamed) renameFolderOrders(s.db, libraryId, path, sourcePath)
         if (stylesRenamed) renameFolderStyles(s.db, libraryId, path, sourcePath)
+        if (path && path !== sourcePath) renameDeletedFolders(s.db, libraryId, path, sourcePath)
         if (assetsRenamed) renameAssetFolder(s.db, libraryId, path, sourcePath)
         if (beforeOrders) replaceFolderOrders(s.db, libraryId, beforeOrders)
       } catch {
@@ -448,6 +491,8 @@ export function registerAssetsIpc(): void {
             orderLibraryFolders(remaining, listFolderOrders(from.db, sourceLibraryId))
           )
           pruneFolderStyles(from.db, sourceLibraryId, remaining)
+          /* 目录已不在源库,墓碑不摘掉的话同名目录将来重建出来会直接隐身 */
+          clearFolderTombstones(from.db, sourceLibraryId, relPath)
         }
         if (result.transferred > 0 || result.removedFolders > 0) {
           invalidateFolderList(sourceLibraryId)
@@ -480,10 +525,15 @@ export function registerAssetsIpc(): void {
       await new Promise<void>((resolve) => setImmediate(resolve))
       const lib = getLibrary(getDb(), libraryId)!
       const batch = listAssetPage(s.db, libraryId, page ?? {})
+      const deletedFolders = listDeletedFolders(s.db, libraryId)
       const rows = batch.assets
         /* 文件已缺失的行任何视图都不展示(回收站里的例外:还要能清空),不再占 31% 的响应体 */
         .filter((r) => !r.missing || r.deleted_at != null)
-        .map((r) => compactAssetRow({ ...r, absPath: absPathFor(s, r.rel_path) }))
+        .map((r) => compactAssetRow({
+          ...r,
+          folders: folderChainFor(r.rel_path, deletedFolders),
+          absPath: absPathFor(s, r.rel_path)
+        }))
       return {
         library: { id: lib.id, name: lib.name, path: lib.path },
         assets: rows,
@@ -750,10 +800,12 @@ export function registerAssetsIpc(): void {
     if (!s) return { assets: [] }
     try {
       /* 与 assets:list 同一口径:缺失行只在回收站里存在,不让它经增量事件重新混进内存列表 */
+      const deletedFolders = listDeletedFolders(s.db, libraryId)
       const rows = assetsByIds(s.db, libraryId, Array.isArray(ids) ? ids : [])
         .filter((r) => !r.missing || r.deleted_at != null)
         .map((r) => ({
           ...r,
+          folders: folderChainFor(r.rel_path, deletedFolders),
           absPath: absPathFor(s, r.rel_path)
         }))
       return { assets: rows }

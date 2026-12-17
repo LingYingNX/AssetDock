@@ -95,6 +95,12 @@ CREATE TABLE IF NOT EXISTS folder_styles (
   purged_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY(library_id, rel_path)
 );
+CREATE TABLE IF NOT EXISTS deleted_folders (
+  library_id INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  deleted_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(library_id, path)
+);
 CREATE TABLE IF NOT EXISTS open_tabs (
   library_id INTEGER PRIMARY KEY,
   position INTEGER NOT NULL
@@ -187,6 +193,12 @@ export function migrateLibrary(
         .all(lib.id) as { rel_path: string; purged_at: string }[]
       const insPurgedPath = db.prepare('INSERT OR IGNORE INTO purged_paths(library_id, rel_path, purged_at) VALUES (?, ?, ?)')
       for (const purged of purgedPaths) insPurgedPath.run(lib.id, purged.rel_path, purged.purged_at)
+      /* 软删除墓碑同样要跟着搬:回退到全局库期间删掉的文件夹,迁移后不能重新冒出来 */
+      const deletedFolders = globalDb
+        .prepare('SELECT path, deleted_at FROM deleted_folders WHERE library_id = ?')
+        .all(lib.id) as { path: string; deleted_at: string }[]
+      const insDeletedFolder = db.prepare('INSERT OR IGNORE INTO deleted_folders(library_id, path, deleted_at) VALUES (?, ?, ?)')
+      for (const folder of deletedFolders) insDeletedFolder.run(lib.id, folder.path, folder.deleted_at)
       // 标签:仅本库引用的
       const tagRows = globalDb
         .prepare(

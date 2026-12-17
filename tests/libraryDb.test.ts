@@ -16,7 +16,7 @@ import {
   mediaDir,
   migrateLibrary
 } from '../src/main/services/libraryDb'
-import { addPurgedPaths, clearPurgedPaths, upsertScanned } from '../src/main/services/store'
+import { addPurgedPaths, clearPurgedPaths, listDeletedFolders, markFolderDeleted, upsertScanned } from '../src/main/services/store'
 import { openMemoryDb } from '../src/main/services/db'
 
 let root: string
@@ -112,11 +112,13 @@ describe('迁移幂等', () => {
     const global = openMemoryDb()
     global.prepare('INSERT INTO libraries(id, name, path) VALUES (?, ?, ?)').run(1, 'lib', root)
     addPurgedPaths(global, 1, ['gone.jpg'])
+    markFolderDeleted(global, 1, 'hidden')
 
     expect(migrateLibrary(global, { id: 1, path: root, name: 'lib' })).toBe(true)
 
     const lib = openLibDb(root)
     expect(lib.prepare('SELECT rel_path FROM purged_paths WHERE library_id = 1').all()).toEqual([{ rel_path: 'gone.jpg' }])
+    expect(listDeletedFolders(lib, 1)).toEqual(['hidden'])
     lib.close()
     global.close()
   })
