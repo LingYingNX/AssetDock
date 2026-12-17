@@ -8,7 +8,7 @@ import { FALLBACK_THUMB_AR, thumbRatio } from '../data/thumb-ratio'
 import { fitColumns } from '../data/colw'
 import { marqueeHits, marqueeRect, type MarqueeCandidate } from '../data/marquee'
 import type { Asset } from '../data/types'
-import { Card } from './Card'
+import { Card, type SelectionOrder } from './Card'
 import { EmptyState } from './EmptyState'
 
 const LHEAD_COLS = ['', '文件名', '类型', '分辨率', '大小', '时长', '导入时间', '']
@@ -21,6 +21,14 @@ const PAD_X = 11
 /* 信息栏在缩略图下方,固定两档高度;必须与 grid.css 的 figcaption 高度一致。 */
 const CAPTION_H = 24
 const LIST_ROW_H = 68
+
+/** 顺序表只建一次，同时给出 O(1) 的下标索引；卡片不再对几万项做 indexOf。 */
+function useSelectionOrder(items: Asset[]): SelectionOrder {
+  return useMemo(() => {
+    const ids = items.map((item) => item.id)
+    return { ids, index: new Map(ids.map((id, i) => [id, i])) }
+  }, [items])
+}
 
 /* 关掉名字时说明栏整条不渲染,虚拟化的估算高度必须跟着归零,否则每张卡下方留 24px 空洞 */
 function captionHeight(showName: boolean): number {
@@ -53,6 +61,8 @@ export function Grid(): React.JSX.Element {
   const mode = useUI((s) => s.mode)
   const nav = useUI((s) => s.nav)
   const search = useUI((s) => s.search)
+  /* 输入框先跟上按键，网格在过渡渲染里追结果；大库清空/替换整批卡片时不再堵住输入。 */
+  const deferredSearch = useDeferredValue(search)
   const filters = useUI((s) => s.filters)
   const stripColor = useUI((s) => s.stripColor)
   /* 滑块拖动时先让控件跟上,网格按 React 能承受的节奏追赶,避免 2 万项每格重排 */
@@ -73,13 +83,13 @@ export function Grid(): React.JSX.Element {
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
 
   const list = useMemo(
-    () => queryAssets(assets, { nav, search, filters, stripColor }),
-    [assets, nav, search, filters, stripColor]
+    () => queryAssets(assets, { nav, search: deferredSearch, filters, stripColor }),
+    [assets, nav, deferredSearch, filters, stripColor]
   )
 
   // colw 与结果数量都不进 resetKey:拖列宽、后台重扫或移动文件夹都可能改变数量,
   // 但用户没有换视图;此时归顶会让整个网格闪一下。只有导航/搜索/筛选/视图变化才回顶部。
-  const resetKey = `${nav}|${search}|${JSON.stringify(filters)}|${stripColor}|${view}`
+  const resetKey = `${nav}|${deferredSearch}|${JSON.stringify(filters)}|${stripColor}|${view}`
   useEffect(() => {
     wrapRef.current?.scrollTo({ top: 0 })
   }, [resetKey])
@@ -263,12 +273,12 @@ function ListRows({
   virtual: boolean
   scrollEl: React.RefObject<HTMLDivElement | null>
 }): React.JSX.Element {
-  const order = useMemo(() => items.map((item) => item.id), [items])
+  const order = useSelectionOrder(items)
   const rowV = useVirtualizer({
     count: virtual ? items.length : 0,
     getScrollElement: () => scrollEl.current,
     estimateSize: () => LIST_ROW_H,
-    overscan: 10
+    overscan: 6
   })
   const head = (
     <div className="lhead">
@@ -323,7 +333,7 @@ function CardRows({
   showName: boolean
   scrollEl: React.RefObject<HTMLDivElement | null>
 }): React.JSX.Element {
-  const order = useMemo(() => items.map((item) => item.id), [items])
+  const order = useSelectionOrder(items)
   const layout = useMemo(() => {
     const avail = Math.max(wrapW - PAD_X * 2, colw)
     const { cols: perRow, width: cellW } = fitColumns(avail, colw, GAP)
@@ -365,7 +375,7 @@ function GridVirtualRows({
   rowHs: number[]
   cellW: number
   perRow: number
-  order: string[]
+  order: SelectionOrder
   scrollEl: React.RefObject<HTMLDivElement | null>
 }): React.JSX.Element {
   const v = useVirtualizer({
@@ -373,7 +383,7 @@ function GridVirtualRows({
     getScrollElement: () => scrollEl.current,
     estimateSize: (i) => rowHs[i],
     gap: GAP,
-    overscan: 8
+    overscan: 4
   })
   return (
     <div className="v-grid" style={{ position: 'relative', padding: `8px ${PAD_X}px 32px` }}>
@@ -416,7 +426,7 @@ function Waterfall({
   showName: boolean
   scrollEl: React.RefObject<HTMLDivElement | null>
 }): React.JSX.Element {
-  const order = useMemo(() => items.map((item) => item.id), [items])
+  const order = useSelectionOrder(items)
   /* 非虚拟也走同一套按高度分列:CSS 多列由浏览器分列,长卡会被挤成一列高、一列空,
      右侧留出整条空隙;贪心分列让各列底边齐平 */
   const layout = useMemo(() => {
@@ -460,7 +470,7 @@ function WaterColumn({
   scrollEl
 }: {
   items: { a: Asset; h: number }[]
-  order: string[]
+  order: SelectionOrder
   left: number
   width: number
   height: number
@@ -472,7 +482,7 @@ function WaterColumn({
     estimateSize: (i) => items[i].h,
     gap: GAP,
     /* 文件夹切换会同时替换整列虚拟项;保留少量预渲染即可兼顾滚动与切目录延迟。 */
-    overscan: 8
+    overscan: 4
   })
   void height
   return (

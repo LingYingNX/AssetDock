@@ -122,7 +122,28 @@ const RES_PX = (a: Asset): number => Math.max(a.width ?? 0, a.height ?? 0)
 /** 「最近导入」阈值:7 天(S3-3,matchNav 与计数共用) */
 export const RECENT_WINDOW_MS = 7 * 86_400_000
 
-function matchNav(a: Asset, nav: NavKey): boolean {
+/* 同一批素材会被搜索、计数、筛选反复扫；Date 解析与小写搜索串只算一次。 */
+const IMPORTED_MS = new WeakMap<Asset, number>()
+function importedMs(a: Asset): number {
+  let ms = IMPORTED_MS.get(a)
+  if (ms === undefined) {
+    ms = new Date(a.importedAt).getTime()
+    IMPORTED_MS.set(a, ms)
+  }
+  return ms
+}
+
+const SEARCH_TEXT = new WeakMap<Asset, string>()
+function searchText(a: Asset): string {
+  let text = SEARCH_TEXT.get(a)
+  if (text === undefined) {
+    text = [a.name, ...a.tags.map((t) => t.name), a.note, a.format].join(' ').toLowerCase()
+    SEARCH_TEXT.set(a, text)
+  }
+  return text
+}
+
+function matchNav(a: Asset, nav: NavKey, now: number, tagFilter: ReadonlySet<string> | null): boolean {
   if (nav === 'trash') return !!a.deletedAt
   if (a.missing) return false
   if (a.deletedAt) return false
@@ -130,7 +151,7 @@ function matchNav(a: Asset, nav: NavKey): boolean {
     case 'all':
       return true
     case 'recent':
-      return Date.now() - new Date(a.importedAt).getTime() < RECENT_WINDOW_MS
+      return now - importedMs(a) < RECENT_WINDOW_MS
     case 'untagged':
       return a.folders.length === 0
     case 'fav':
@@ -141,28 +162,28 @@ function matchNav(a: Asset, nav: NavKey): boolean {
         return a.folders.includes(f)
       }
       if (nav.startsWith('tag:')) {
-        const tags = tagsFromNav(nav)
-        return tags.length > 0 && a.tags.some((x) => tags.includes(x.name))
+        return tagFilter != null && tagFilter.size > 0 && a.tags.some((x) => tagFilter.has(x.name))
       }
       return true
   }
 }
 
+/* 旧持久化筛选值保留兼容；新值直接使用规范格式名。放在模块级，避免每张素材重建一次。 */
+const LEGACY_FORMAT_FILTERS: Record<string, string[]> = {
+  photo: ['JPG', 'PNG', 'WEBP'],
+  'psd-ai': ['PSD'],
+  'svg-gif': ['SVG', 'GIF'],
+  video: ['MP4', 'MOV'],
+  glb: ['GLB'],
+  fbx: ['FBX'],
+  obj: ['OBJ'],
+  css: ['CSS']
+}
+
 function matchFilters(a: Asset, f: Filters): boolean {
   if (f.format !== 'all') {
     const fm = a.format
-    // 旧持久化筛选值保留兼容；新值直接使用规范格式名。
-    const legacy: Record<string, string[]> = {
-      photo: ['JPG', 'PNG', 'WEBP'],
-      'psd-ai': ['PSD'],
-      'svg-gif': ['SVG', 'GIF'],
-      video: ['MP4', 'MOV'],
-      glb: ['GLB'],
-      fbx: ['FBX'],
-      obj: ['OBJ'],
-      css: ['CSS']
-    }
-    if (!(legacy[f.format] ?? [f.format]).includes(fm)) return false
+    if (!(LEGACY_FORMAT_FILTERS[f.format] ?? [f.format]).includes(fm)) return false
   }
   /* 形状只对位图/视频有意义:文档与三维模型没有宽高比,任何形状筛选下都不展示 */
   if (f.shape === 'none' && a.type !== 'document') return false
@@ -202,13 +223,14 @@ export function queryAssets(assets: readonly Asset[], opts: QueryOptions): Asset
   const hit = cached.get(key)
   if (hit) return hit
   const kw = opts.search.trim().toLowerCase()
+  const now = Date.now()
+  const tagFilter = opts.nav.startsWith('tag:') ? new Set(tagsFromNav(opts.nav)) : null
   const matched = assets.filter((a) => {
-    if (!matchNav(a, opts.nav)) return false
+    if (!matchNav(a, opts.nav, now, tagFilter)) return false
     if (!matchFilters(a, opts.filters)) return false
     if (opts.stripColor && !paletteHasColor(a, opts.stripColor)) return false
     if (kw) {
-      const hay = [a.name, ...a.tags.map((t) => t.name), a.note, a.format].join(' ').toLowerCase()
-      if (!hay.includes(kw)) return false
+      if (!searchText(a).includes(kw)) return false
     }
     return true
   })
@@ -244,6 +266,7 @@ export interface SidebarCounts {
 }
 
 export function sidebarCounts(assets: Asset[]): SidebarCounts {
+  const now = Date.now()
   const live = assets.filter((a) => !a.deletedAt && !a.missing)
   const c: SidebarCounts = {
     all: live.length,
@@ -255,7 +278,7 @@ export function sidebarCounts(assets: Asset[]): SidebarCounts {
     tags: {}
   }
   for (const a of live) {
-    if (Date.now() - new Date(a.importedAt).getTime() < RECENT_WINDOW_MS) c.recent++
+    if (now - importedMs(a) < RECENT_WINDOW_MS) c.recent++
     if (a.folders.length === 0) c.untagged++
     if (a.favorite) c.fav++
     for (const f of a.folders) c.folders[f] = (c.folders[f] ?? 0) + 1

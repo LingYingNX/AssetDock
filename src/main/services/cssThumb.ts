@@ -29,10 +29,28 @@ const HTML_SETTLE_MS = 300
 const HTML_CONTENT_WAIT_MS = 2500
 
 /**
+ * 缩略图用的 Chromium 页面一次只开一个。HTML/CSS/SVG 每张都要新建离屏窗口，
+ * 并发 4 个时在万级 HTML 素材库里会同时堆起多个渲染进程，主进程和 UI 一起被拖慢。
+ * sharp 解码仍走 thumbs.ts 的 4 槽池，这里只串行化 Chromium 渲染。
+ */
+let chromiumGate: Promise<void> = Promise.resolve()
+async function withChromiumGate<T>(run: () => Promise<T>): Promise<T> {
+  const previous = chromiumGate
+  let release!: () => void
+  chromiumGate = new Promise<void>((resolve) => { release = resolve })
+  await previous
+  try {
+    return await run()
+  } finally {
+    release()
+  }
+}
+
+/**
  * 渲染一个本地 data URL 页面并截图,返回可供 sharp 处理的 PNG Buffer。
  * 任何失败(超时、窗口创建失败、空图)都抛出,由调用方回退占位图。
  */
-async function renderPreviewPng(url: string, filePath?: string): Promise<Buffer> {
+async function renderPreviewPngUnsafe(url: string, filePath?: string): Promise<Buffer> {
   const win = new BrowserWindow({
     width: RENDER_WIDTH,
     height: RENDER_HEIGHT,
@@ -80,6 +98,10 @@ async function renderPreviewPng(url: string, filePath?: string): Promise<Buffer>
   }
 }
 
+async function renderPreviewPng(url: string, filePath?: string): Promise<Buffer> {
+  return withChromiumGate(() => renderPreviewPngUnsafe(url, filePath))
+}
+
 /**
  * HTML 缩略图专用的隔离会话:素材页要执行脚本(否则运行时渲染的页面永远是空白),
  * 但绝不允许它发网络请求或弹窗。file:/data:/blob: 放行,其余一律取消——
@@ -119,7 +141,7 @@ async function waitForHtmlContent(win: BrowserWindow): Promise<void> {
 }
 
 /** 按原文件渲染整页并截图;脚本可执行,网络与弹窗被隔离会话挡住。 */
-async function renderHtmlPagePng(absPath: string): Promise<Buffer> {
+async function renderHtmlPagePngUnsafe(absPath: string): Promise<Buffer> {
   // 在线播放器外壳必须从 http://localhost:3000 加载:播放器只接受白名单 origin 的消息
   const playerUrl = await playerWrapperUrl(absPath).catch(() => null)
   const win = new BrowserWindow({
@@ -175,6 +197,10 @@ async function renderHtmlPagePng(absPath: string): Promise<Buffer> {
   } finally {
     if (!win.isDestroyed()) win.destroy()
   }
+}
+
+async function renderHtmlPagePng(absPath: string): Promise<Buffer> {
+  return withChromiumGate(() => renderHtmlPagePngUnsafe(absPath))
 }
 
 /** 渲染用的一次性 HTML 落在库内 `.mediahub/tmp`,不写系统临时盘。 */

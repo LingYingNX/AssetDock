@@ -48,6 +48,7 @@ describe('thumbnail cache', () => {
   it('generates a 640px jpg and records it in the manifest', async () => {
     const result = await ensureThumb(root, absImage, fingerprint, 'PNG', meta())
     expect(result.placeholder).toBe(false)
+    expect(result.generated).toBe(true)
     expect(await exists(result.path)).toBe(true)
 
     const sharp = (await import('sharp')).default
@@ -72,6 +73,7 @@ describe('thumbnail cache', () => {
     // 破坏原图:若仍返回同样的缩略图,说明第二次没有重新解码
     await writeFile(absImage, 'not an image anymore')
     const second = await ensureThumb(root, absImage, fingerprint, 'PNG', meta())
+    expect(second.generated).toBe(false)
     expect(await readFile(second.path)).toEqual(first)
   })
 

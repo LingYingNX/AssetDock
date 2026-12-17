@@ -133,13 +133,13 @@
 @keyframes turnY{from{transform:rotateX(-24deg) rotateY(0deg)}to{transform:rotateX(-24deg) rotateY(360deg)}}
 
 /* 信息栏放在缩略图下方,不能用绝对定位覆盖画面;高度与 Grid.tsx 的 captionHeight 一致。 */
-figcaption{position:relative;height:24px;padding:0 8px;display:flex;flex-direction:column;justify-content:center;background:rgba(8,12,18,.58);backdrop-filter:blur(10px) saturate(1.15);border-top:1px solid rgba(255,255,255,.09)}
+figcaption{position:relative;height:24px;padding:0 8px;display:flex;flex-direction:column;justify-content:center;background:rgba(8,12,18,.78);border-top:1px solid rgba(255,255,255,.09)}
 .card.has-meta figcaption{height:38px}
 /* 浅色主题下卡片底色是白的,底部再压一条黑条会切出一道黑带;
    改成白底 + 深色字,与 Photos 的说明条同一逻辑 */
 :root:not([data-theme="dark"]):not([data-theme="acrylic"]) figcaption{background:rgba(255,255,255,.94);border-top:1px solid rgba(0,0,0,.06)}
-:root[data-theme="frosted"] figcaption{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(250,251,253,.76));backdrop-filter:blur(18px) saturate(1.5);border-top:1px solid rgba(255,255,255,.85)}
-:root[data-theme="acrylic"] figcaption{background:rgba(14,19,29,.66);backdrop-filter:blur(16px) saturate(1.4);border-top:1px solid rgba(255,255,255,.10)}
+:root[data-theme="frosted"] figcaption{background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(250,251,253,.84));border-top:1px solid rgba(255,255,255,.85)}
+:root[data-theme="acrylic"] figcaption{background:rgba(14,19,29,.80);border-top:1px solid rgba(255,255,255,.10)}
 :root[data-theme="frosted"] .card{border-color:rgba(60,60,67,.08);box-shadow:0 1px 2px rgba(0,0,0,.05),0 6px 18px -10px rgba(0,0,0,.14),inset 0 1px 0 rgba(255,255,255,.95)}
 :root[data-theme="frosted"] .card:hover{border-color:rgba(0,122,255,.45);box-shadow:0 10px 26px -10px rgba(0,0,0,.18),inset 0 1px 0 #fff}
 :root[data-theme="acrylic"] .card{border-color:rgba(255,255,255,.15);box-shadow:0 8px 24px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.20)}

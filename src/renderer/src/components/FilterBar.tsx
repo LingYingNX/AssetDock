@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { Fragment, useEffect, useMemo, useRef } from 'react'
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef } from 'react'
 import { useUI } from '../store/ui'
 import { DEFAULT_FILTERS, fmtCount, queryAssets, statsOf } from '../data/query'
 import { formatMenuGroups, tagMenuItemsForView } from '../data/filter-menu'
@@ -74,6 +74,8 @@ export function FilterBar(): React.JSX.Element {
   const openMenu = useUI((s) => s.openMenu)
   const setOpenMenu = useUI((s) => s.setOpenMenu)
   const search = useUI((s) => s.search)
+  /* 统计和标签菜单跟随网格的过渡节奏，输入本身保持即时。 */
+  const deferredSearch = useDeferredValue(search)
   const setSearch = useUI((s) => s.setSearch)
   const assets = useUI((s) => s.assets)
   const activeLibraryId = useUI((s) => s.tabs.find((tab) => tab.id === s.activeTabId)?.libraryId ?? null)
@@ -124,16 +126,16 @@ export function FilterBar(): React.JSX.Element {
   }, [])
 
   const stats = useMemo(
-    () => statsOf(queryAssets(assets, { nav, search, filters, stripColor })),
-    [assets, nav, search, filters, stripColor]
+    () => statsOf(queryAssets(assets, { nav, search: deferredSearch, filters, stripColor })),
+    [assets, nav, deferredSearch, filters, stripColor]
   )
   const selectedStats = useMemo(
     () => statsOf(assets.filter((asset) => selectedSet.has(asset.id))),
     [assets, selectedSet]
   )
   const tagItems = useMemo(
-    () => tagMenuItemsForView(assets, { nav, search, filters, stripColor }),
-    [assets, nav, search, filters, stripColor]
+    () => tagMenuItemsForView(assets, { nav, search: deferredSearch, filters, stripColor }),
+    [assets, nav, deferredSearch, filters, stripColor]
   )
   /* 格式菜单只列当前视图(当前文件夹/导航项)真实存在的格式,避免几十个空格式。
      过滤条件不参与统计——它是「这个文件夹有什么」,不是「当前筛选结果有什么」,

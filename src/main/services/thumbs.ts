@@ -143,7 +143,13 @@ const THUMB_CONCURRENCY = 4
 let running = 0
 const waiters: Array<() => void> = []
 /** 同一指纹的生成请求合并:拖动列宽会反复重挂卡片,不能每次都排队重解码 */
-const inflightThumbs = new Map<string, Promise<{ path: string; placeholder: boolean }>>()
+export interface ThumbResult {
+  path: string
+  placeholder: boolean
+  /** true=本次真的写了文件；false=命中缓存，调用方不要发“已完成”事件 */
+  generated: boolean
+}
+const inflightThumbs = new Map<string, Promise<ThumbResult>>()
 
 async function acquireSlot(): Promise<void> {
   if (running < THUMB_CONCURRENCY) {
@@ -206,7 +212,7 @@ export async function ensureThumb(
    * 传 null 表示当前没有配套 HTML(用推导骨架),与「有 HTML」区分开,不能只用空串混淆。
    */
   look?: string | null
-): Promise<{ path: string; placeholder: boolean }> {
+): Promise<ThumbResult> {
   const manifest = await loadManifest(libPath)
   const target = thumbPath(libPath, fingerprint)
   // CSS 封面还要外观对齐:骨架版本或配套 HTML 变了,存量封面必须重建(位图只认指纹)
@@ -233,7 +239,7 @@ export async function ensureThumb(
 
   const cached = manifest.entries[fingerprint]
   if (matches(cached) && await fileExists(target)) {
-    return { path: target, placeholder: !!cached.failure }
+    return { path: target, placeholder: !!cached.failure, generated: false }
   }
 
   const key = `${target}\0${wantLook}`
@@ -244,7 +250,7 @@ export async function ensureThumb(
     const fresh = await loadManifest(libPath)
     const freshEntry = fresh.entries[fingerprint]
     if (matches(freshEntry) && await fileExists(target)) {
-      return { path: target, placeholder: !!freshEntry.failure }
+      return { path: target, placeholder: !!freshEntry.failure, generated: false }
     }
     if (freshEntry?.failure === 'missing-tool' && !matches(freshEntry)) {
       delete fresh.entries[fingerprint]
@@ -258,7 +264,7 @@ export async function ensureThumb(
       } else {
         fresh.entries[fingerprint] = { ...meta, generatedAt: new Date().toISOString() }
         scheduleFlush(libPath)
-        return { path: target, placeholder: false }
+        return { path: target, placeholder: false, generated: false }
       }
     }
 
@@ -323,7 +329,7 @@ export async function ensureThumb(
       ...(rendererVersion != null ? { renderer: rendererVersion } : {})
     }
     scheduleFlush(libPath)
-    return { path: target, placeholder }
+    return { path: target, placeholder, generated: true }
   })
   inflightThumbs.set(key, task)
   void task.finally(() => {
@@ -334,8 +340,8 @@ export async function ensureThumb(
 
 /**
  * 后台补齐单个缩略图(S1-8):协议请求 miss 时由 media.ts 触发,不阻塞协议响应。
- * onDone 在生成完成(无论成功失败)后回调一次,供主进程通知渲染层重取该图。
- * 已有有效缓存时不动、不回调——调用方在请求路径上本就先查过缓存。
+ * onDone 只在本次真的写了新文件后回调一次;命中缓存不回调,否则每个网格滚动都会
+ * 给渲染层发一轮「已完成」,白白唤醒所有订阅同一指纹的卡片。
  */
 export function warmThumbInBackground(
   libPath: string,
@@ -344,12 +350,16 @@ export function warmThumbInBackground(
   format: string,
   meta: { relPath: string; mtimeMs: number; sizeBytes: number; libraryId?: number },
   look?: string | null,
-  onDone?: () => void
+  onDone?: (generated: boolean) => void
 ): void {
   if (!fingerprint) return
   void ensureThumb(libPath, absPath, fingerprint, format, meta, look)
-    .catch(() => undefined)
-    .finally(() => { if (onDone) try { onDone() } catch { /* 通知失败不影响生成 */ } })
+    .then((result) => {
+      if (!result.generated) return
+      try { onDone?.(true) } catch { /* 通知失败不影响生成 */ }
+    })
+    /* 生成失败也要通知:失败同样落了一张占位图,不重取就永远停在占位 SVG 上 */
+    .catch(() => { try { onDone?.(true) } catch { /* 通知失败不影响生成 */ } })
 }
 
 /** 删除单个缩略图与清单条目(原图被清除时调用);删除是关键路径,立即落盘 */

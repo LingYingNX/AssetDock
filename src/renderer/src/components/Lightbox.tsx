@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useUI } from '../store/ui'
 import { formatResolution } from '../data/query'
+import { isThumbReady, subscribeThumbReady } from '../data/thumb-ready'
 import { Icon } from './Icons'
 import { Cube3D } from './Cube3D'
 import { LazyViewer3D } from './LazyViewer3D'
@@ -309,7 +310,12 @@ export function Lightbox(): React.JSX.Element | null {
   /* 当前素材:早退之前不能调 hook,故先算出安全值再交给 useVideoPlayback。
      退场期间用 lastId,保证画面在被淡出的那一拍里还是原来那张 */
   const a = assets.find((x) => x.id === (lightboxId ?? lastId))
-  const thumbRevision = useUI((s) => a?.fingerprint ? (s.thumbRevisions[a.fingerprint] ?? 0) : 0)
+  const thumbKey = a?.fingerprint ?? ''
+  const [thumbRevision, setThumbRevision] = useState(() => (isThumbReady(thumbKey) ? 1 : 0))
+  useEffect(() => {
+    setThumbRevision(isThumbReady(thumbKey) ? 1 : 0)
+    return subscribeThumbReady(thumbKey, () => setThumbRevision((v) => v + 1))
+  }, [thumbKey])
   const isVideo = a?.type === 'video'
   const isModel = a?.type === 'model'
   const isStyle = a?.type === 'style'

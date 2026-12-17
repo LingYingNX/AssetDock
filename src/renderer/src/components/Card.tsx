@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { isPreviewDecoded, markPreviewDecoded } from '../data/preview-cache'
+import { isThumbReady, subscribeThumbReady } from '../data/thumb-ready'
 import { useUI } from '../store/ui'
 import { formatBytes, formatRelativeDate, formatResolution } from '../data/query'
 import { thumbRatio, MAX_THUMB_AR, MIN_THUMB_AR } from '../data/thumb-ratio'
@@ -30,18 +31,30 @@ function dragPreview(count: number): HTMLDivElement {
   return preview
 }
 
-function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selectionOrder?: string[] }): React.JSX.Element {
+/** 顺序表与索引一起传：卡片判断相邻选中项是 O(1)，不必每张卡在几万项里 indexOf。 */
+export interface SelectionOrder {
+  ids: string[]
+  index: ReadonlyMap<string, number>
+}
+
+function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selectionOrder?: SelectionOrder }): React.JSX.Element {
   const selected = useUI((s) => s.selectedSet.has(a.id))
   /* 选中块里共享边只由下面那行画,避免上下两圈描边在接缝叠粗 */
   const selEnd = useUI((s) => {
     const order = selectionOrder
-    const i = order ? order.indexOf(a.id) : -1
-    return !order || i < 0 || i === order.length - 1 || !s.selectedSet.has(order[i + 1])
+    if (!order) return true
+    const i = order.index.get(a.id) ?? -1
+    return i < 0 || i === order.ids.length - 1 || !s.selectedSet.has(order.ids[i + 1])
   })
   const clickCard = useUI((s) => s.clickCard)
   const selectOnly = useUI((s) => s.selectOnly)
   const openLightbox = useUI((s) => s.openLightbox)
-  const thumbRevision = useUI((s) => a.fingerprint ? (s.thumbRevisions[a.fingerprint] ?? 0) : 0)
+  const thumbKey = a.fingerprint ?? ''
+  const [thumbRevision, setThumbRevision] = useState(() => (isThumbReady(thumbKey) ? 1 : 0))
+  useEffect(() => {
+    setThumbRevision(isThumbReady(thumbKey) ? 1 : 0)
+    return subscribeThumbReady(thumbKey, () => setThumbRevision((v) => v + 1))
+  }, [thumbKey])
   const setFocusedCard = useUI((s) => s.setFocusedCard)
   const setCtxMenu = useUI((s) => s.setCtxMenu)
   const disp = useUI((s) => s.display)
@@ -79,7 +92,15 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
   useEffect(() => {
     const card = cardRef.current
     if (!card) return
-    return onceInView(card, () => setInView(true), card.closest('.gridwrap'))
+    /* 快速滚动时卡片可能只闪一下：等它稳定停留再请求缩略图，避免把路过的整列都塞进解码队列。 */
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const stop = onceInView(card, () => {
+      timer = setTimeout(() => setInView(true), 120)
+    }, card.closest('.gridwrap'))
+    return () => {
+      stop()
+      if (timer) clearTimeout(timer)
+    }
   }, [])
 
   const cls = [
@@ -173,7 +194,7 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
       }}
       onClick={(e) => {
         // 无修饰键单选，Shift 区间，Ctrl/Cmd 逐张 toggle
-        clickCard(a.id, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, order: selectionOrder })
+        clickCard(a.id, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, order: selectionOrder?.ids })
       }}
       onDoubleClick={(e) => {
         openLightbox(a.id)
@@ -195,7 +216,7 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
         aria-keyshortcuts="Enter Space Shift+F10"
         onClick={(e) => {
           e.stopPropagation()
-          clickCard(a.id, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, order: selectionOrder })
+          clickCard(a.id, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, order: selectionOrder?.ids })
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {

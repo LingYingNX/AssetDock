@@ -3,7 +3,7 @@ import { createReadStream, promises as fsp } from 'node:fs'
 import { Readable } from 'node:stream'
 import { join, extname } from 'node:path'
 import { libScopeDb, realPathWithinRoot, registryLib, libScopeRelease } from './libResolve'
-import { ensureThumb, inlinePlaceholderSvg, thumbPath, warmThumbInBackground } from './thumbs'
+import { inlinePlaceholderSvg, thumbPath, warmThumbInBackground } from './thumbs'
 import { send } from '../events'
 import { detectFormat } from '../../shared/formats'
 import { transcodePath } from './transcode'
@@ -266,10 +266,31 @@ export function registerMediaProtocol(): void {
           const thumbFile = thumbPath(lib.path, fingerprint)
           const cached = await fsp.stat(thumbFile).catch(() => null)
           if (cached?.isFile()) {
-            // 命中并非永久有效:CSS/SVG 的渲染规则版本升级后要按清单重建。
-            const ensured = await ensureThumb(lib.path, realPath, fingerprint, format, meta, look)
-            const fresh = await fsp.stat(ensured.path).catch(() => null)
-            if (fresh?.isFile()) return serveFile(ensured.path, 'image/jpeg', true, fresh.size, corsHeaders(request))
+            /*
+             * 先回已有文件,再后台核对版本。CSS/SVG 的渲染规则升级后旧封面可能过期,
+             * 但协议请求不能等重新渲染:一张慢图会把后续所有缩略图请求排在同一队列里,
+             * 整个网格看起来就是全部图片卡住不出。
+             *
+             * 缩略图只有几十 KB,直接读成 Buffer 再回:后台重建可能立刻删旧文件,
+             * 用流式 Response 会撞上 Windows 的文件句柄占用。
+             */
+            const body = await fsp.readFile(thumbFile).catch(() => null)
+            if (body) {
+              const libraryId = libId
+              warmThumbInBackground(lib.path, realPath, fingerprint, format, meta, look, () => {
+                send('thumbs:progress', { libraryId, done: 0, total: 0, phase: 'done', fingerprint })
+              })
+              return new Response(body, {
+                status: 200,
+                headers: {
+                  ...corsHeaders(request),
+                  'content-type': 'image/jpeg',
+                  'content-length': String(body.length),
+                  'cache-control': 'public, max-age=31536000, immutable'
+                }
+              })
+            }
+            // stat 之后文件被清掉(孤儿清扫/换版本):按未命中处理,本次回占位并在后台重建
           }
           const libraryId = libId
           warmThumbInBackground(lib.path, realPath, fingerprint, format, meta, look, () => {
