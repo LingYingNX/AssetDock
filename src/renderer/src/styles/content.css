@@ -19,6 +19,14 @@
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
 .content>*{position:relative;z-index:1}
 
+/* 夜间工作区比侧栏 #1B2430 再深一档，保留一层很淡的冷光避免整块发死。 */
+:root[data-theme="dark"] .content{
+  background:
+    radial-gradient(1000px 520px at 88% -6%,rgba(59,155,255,.06),transparent 62%),
+    radial-gradient(820px 520px at -4% 112%,rgba(80,160,255,.04),transparent 62%),
+    linear-gradient(180deg,#10161E,#0C1118);
+}
+
 /* ---------- 系统文件投放 ---------- */
 .drop-zone{position:absolute;inset:0;z-index:70;display:grid;place-items:center;pointer-events:none;opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
 .content>.drop-zone{position:absolute;inset:0;z-index:70}

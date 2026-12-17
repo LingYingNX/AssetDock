@@ -29,14 +29,16 @@
 .glass-inspector{background:linear-gradient(115deg,var(--sheen-1),var(--sheen-2) 45%,var(--sheen-4)),var(--surface);backdrop-filter:blur(24px) saturate(1.7) brightness(1.05);backdrop-filter:url(#liquid-lens) blur(4px) saturate(1.75) brightness(1.06)}
 :root[data-theme="dark"] .glass-inspector{backdrop-filter:blur(24px) saturate(1.3) brightness(.9);backdrop-filter:url(#liquid-lens) blur(4px) saturate(1.3) brightness(.9)}
 
-/* 菜单:实底不透明(不用毛玻璃),保证浮在素材图上文字清晰、无背景干扰 */
+/* 菜单:浅色主题保持实底；夜间按指定色 #1B2430 的 20% 叠加模糊，透明后仍能读清文字。 */
 .glass-menu{
   background:var(--menu-solid);
   border:1px solid var(--line2);
   box-shadow:0 10px 30px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.05);
 }
 :root[data-theme="dark"] .glass-menu{
-  background:var(--menu-solid);
+  background:var(--popover-bg);
+  -webkit-backdrop-filter:blur(18px) saturate(1.3);
+  backdrop-filter:blur(18px) saturate(1.3);
   border-color:var(--line);
   box-shadow:0 10px 30px rgba(0,0,0,.55),0 0 0 .5px rgba(255,255,255,.06);
 }
@@ -44,9 +46,11 @@
 /* 素材卡片:只用 blur,不挂折射滤镜(滚动性能,规格 3.3) */
 .glass-card{
   background:linear-gradient(115deg,var(--sheen-1),var(--sheen-2) 38%,var(--sheen-3) 62%,var(--sheen-4)),var(--surface);
-  backdrop-filter:blur(18px) saturate(1.7) brightness(1.04);
 }
-:root[data-theme="dark"] .glass-card{backdrop-filter:blur(18px) saturate(1.3) brightness(.92)}
+/* 卡片数量按屏算:静止态每张都挂 backdrop-filter,滚动时等于每帧重算整屏模糊。
+   只在悬停的那一张上启用,保留玻璃质感又不让整屏陪跑。 */
+.card.glass-card:hover{backdrop-filter:blur(18px) saturate(1.7) brightness(1.04)}
+:root[data-theme="dark"] .card.glass-card:hover{backdrop-filter:blur(18px) saturate(1.3) brightness(.92)}
 
 /* 毛玻璃主题:液态玻璃 —— 顶缘镜面高光 + 厚边透光,不依赖背景图 */
 :root[data-theme="frosted"] .glass-titlebar{
@@ -132,10 +136,10 @@
   background:
     radial-gradient(120% 100% at 12% -30%,rgba(255,255,255,.98),rgba(255,255,255,0) 58%),
     linear-gradient(135deg,rgba(255,255,255,.78),rgba(255,255,255,.58));
-  backdrop-filter:blur(22px) saturate(1.5);
   border-color:rgba(255,255,255,.90);
   box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 26px -12px rgba(0,0,0,.14),inset 0 1px 0 #fff;
 }
+:root[data-theme="frosted"] .card.glass-card:hover{backdrop-filter:blur(22px) saturate(1.5)}
 
 /* 亚克力主题:高模糊 + 微粒噪点 + 锐利亮边 */
 :root[data-theme="acrylic"]{
@@ -181,9 +185,9 @@
 }
 :root[data-theme="acrylic"] .glass-card{
   background:var(--acrylic-noise),linear-gradient(135deg,rgba(30,40,58,.58),rgba(18,24,36,.48));
-  backdrop-filter:blur(22px) saturate(1.65) brightness(.96);
   box-shadow:0 8px 24px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.20);
 }
+:root[data-theme="acrylic"] .card.glass-card:hover{backdrop-filter:blur(22px) saturate(1.65) brightness(.96)}
 
 /* 主题切换:渐变不可插值(实测 background-image 切换后第一帧即跳到终值,零中间帧),
    所以 applyTheme 改走 View Transition —— 浏览器前后各抓一张整窗快照做交叉淡入。

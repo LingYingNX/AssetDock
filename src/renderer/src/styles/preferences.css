@@ -3,7 +3,7 @@
 /* 遮罩淡入 + 对话框轻微上浮:整窗尺寸的层不该凭空出现。
    两态用 .show 控制,元素本身由组件在退场结束后才卸载(见 PreferencesDialog 的
    mounted/shown 两个状态)——纯 CSS 的 @starting-style 只能管入场,管不了卸载。 */
-.pref-backdrop{position:fixed;left:0;right:0;top:var(--h-title);bottom:0;z-index:100;display:grid;place-items:center;background:rgba(222,239,255,.38);backdrop-filter:blur(80px) saturate(1.2);-webkit-app-region:no-drag;opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
+.pref-backdrop{position:fixed;left:0;right:0;top:var(--h-title);bottom:0;z-index:100;display:grid;place-items:center;background:rgba(222,239,255,.34);-webkit-backdrop-filter:blur(48px);backdrop-filter:blur(48px);-webkit-app-region:no-drag;opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
 .pref-backdrop.show{opacity:1}
 /* 尺寸固定,切换分类不再跳变;内容超出时在内容区内滚动 */
 .pref-dialog{position:relative;width:min(632px,calc(100vw - 48px));height:min(600px,calc(100vh - 80px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line2);border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.28),inset 0 1px 0 var(--card-edge);opacity:0;transform:translateY(6px) scale(.985);transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
@@ -270,13 +270,13 @@
 .pref-key-label{color:var(--t2);font-size:var(--fs-sub);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pref-key-combo{display:inline-flex;align-items:center;gap:4px;flex:none}
 .pref-key-combo kbd{min-width:22px;text-align:center;padding:3px 6px}
-:root[data-theme="dark"] .pref-backdrop{background:rgba(6,10,16,.55)}
+:root[data-theme="dark"] .pref-backdrop{background:rgba(6,10,16,.45)}
 :root[data-theme="dark"] .pref-create-backdrop{background:rgba(6,10,16,.5)}
-:root[data-theme="frosted"] .pref-backdrop{background:rgba(235,238,243,.35);backdrop-filter:blur(80px) saturate(1.2)}
+:root[data-theme="frosted"] .pref-backdrop{background:rgba(235,238,243,.32);-webkit-backdrop-filter:blur(48px);backdrop-filter:blur(48px)}
 :root[data-theme="frosted"] .pref-create-backdrop{background:rgba(235,238,243,.45);backdrop-filter:blur(10px)}
 :root[data-theme="frosted"] .pref-nav{background:rgba(246,248,252,.62);border-right-color:rgba(255,255,255,.80)}
 :root[data-theme="frosted"] .pref-content{background:rgba(255,255,255,.38)}
-:root[data-theme="acrylic"] .pref-backdrop{background:rgba(4,7,14,.28);backdrop-filter:blur(80px) saturate(1.2)}
+:root[data-theme="acrylic"] .pref-backdrop{background:rgba(4,7,14,.32);-webkit-backdrop-filter:blur(48px);backdrop-filter:blur(48px)}
 :root[data-theme="acrylic"] .pref-create-backdrop{background:rgba(4,7,14,.34);backdrop-filter:blur(6px)}
 :root[data-theme="acrylic"] .pref-nav{background:rgba(10,14,22,.22);border-right-color:rgba(255,255,255,.14)}
 :root[data-theme="acrylic"] .pref-content{background:rgba(14,19,30,.12)}
