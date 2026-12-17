@@ -204,9 +204,12 @@ const api = {
     version: (): Promise<string> => ipcRenderer.invoke('app:version'),
     /** 拉取更新清单并与当前版本比较;失败时 error 非空、manifest 为 null */
     checkUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke('app:checkUpdate'),
-    /** 流式下载更新包,进度通过 update:progress 事件推送 */
-    downloadUpdate: (url: string): Promise<{ ok: boolean; path?: string; error?: string }> =>
-      ipcRenderer.invoke('app:downloadUpdate', url)
+    /** 流式下载更新包,进度通过 update:progress 事件推送;sizeBytes 用于下载后校验 */
+    downloadUpdate: (url: string, sizeBytes?: number | null): Promise<{ ok: boolean; path?: string; error?: string }> =>
+      ipcRenderer.invoke('app:downloadUpdate', url, sizeBytes ?? null),
+    /** 打开已下载的安装包(主进程校验路径在 userData/updates 内) */
+    openDownloadedUpdate: (filePath: string): Promise<{ ok: true } | { error: string }> =>
+      ipcRenderer.invoke('app:openDownloadedUpdate', filePath)
   },
 
   /** 白名单事件订阅(payload 类型来自 shared EventChannelMap,S2-10) */

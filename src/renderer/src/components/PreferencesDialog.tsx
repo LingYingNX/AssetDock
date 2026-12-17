@@ -130,6 +130,8 @@ export function PreferencesDialog(): React.JSX.Element | null {
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null)
   const [downloadError, setDownloadError] = useState('')
   const [downloaded, setDownloaded] = useState(false)
+  /** 已下载安装包的本机路径:用于「打开安装包」;下载失败或重新检测时清空 */
+  const [downloadedPath, setDownloadedPath] = useState('')
   /** 偏好是否已从磁盘加载完成:加载前不把默认值回写到磁盘 */
   const [draftLoaded, setDraftLoaded] = useState(false)
   const dialogRef = useRef<HTMLElement>(null)
@@ -355,6 +357,7 @@ export function PreferencesDialog(): React.JSX.Element | null {
     setUpdate(null)
     setDownloadError('')
     setDownloaded(false)
+    setDownloadedPath('')
     try {
       setUpdate(await window.windowApi.app.checkUpdate())
     } catch (e) {
@@ -370,19 +373,38 @@ export function PreferencesDialog(): React.JSX.Element | null {
     setProgress(null)
     setDownloadError('')
     setDownloaded(false)
+    setDownloadedPath('')
     try {
-      const res = await window.windowApi.app.downloadUpdate(manifest.downloadUrl)
-      if (res.ok) setDownloaded(true)
-      else setDownloadError(res.error ?? '下载失败')
+      /* 清单里的 sizeBytes 交给主进程校验：响应带 content-length 时字节数不符会删包报错 */
+      const res = await window.windowApi.app.downloadUpdate(manifest.downloadUrl, manifest.sizeBytes)
+      if (res.ok) {
+        setDownloaded(true)
+        setDownloadedPath(res.path ?? '')
+      } else {
+        setDownloadError(res.error ?? '下载失败')
+      }
     } catch (e) {
       setDownloadError(e instanceof Error ? e.message : '下载失败')
     } finally {
       setDownloading(false)
     }
   }
+  /* 安装包只在本机打开：应用不做自动安装，下载完成后由用户点按钮启动安装程序 */
+  const openDownloadedUpdate = async (): Promise<void> => {
+    if (!downloadedPath) {
+      setDownloadError('找不到已下载的安装包，请重新下载')
+      return
+    }
+    try {
+      const r = await window.windowApi.app.openDownloadedUpdate(downloadedPath)
+      if ('error' in r) setDownloadError(r.error)
+    } catch (e) {
+      setDownloadError(e instanceof Error ? e.message : '无法打开安装包')
+    }
+  }
   /* 状态行只在有话说时出现：空闲/已是最新不占一行，徽章已说明当前版本 */
   const updateStatus = (): string => {
-    if (downloaded) return '下载完成'
+    if (downloaded) return '已下载到本机，点击「打开安装包」启动安装程序（不会自动安装）'
     if (downloading) return `正在下载 ${progress?.percent ?? 0}%`
     if (checking) return '正在检查更新'
     if (update?.error) return update.error
@@ -690,6 +712,12 @@ export function PreferencesDialog(): React.JSX.Element | null {
                 <Icon name="download" />
                 {downloading ? '下载中…' : downloaded ? '已下载' : '立即更新'}
               </button>
+              {downloaded ? (
+                <button className="pref-update-primary" onClick={() => void openDownloadedUpdate()}>
+                  <Icon name="folder" />
+                  打开安装包
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createServer, type Server } from 'node:http'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { compareVersion, parseUpdateManifest } from '../src/shared/appUpdate'
-import { resolveUpdateFromTexts } from '../src/main/services/appUpdate'
+import { downloadUpdate, resolveDownloadedUpdatePath, resolveUpdateFromTexts, updateDownloadName } from '../src/main/services/appUpdate'
 
 describe('compareVersion', () => {
   it('orders by major, minor and patch', () => {
@@ -90,5 +94,117 @@ describe('resolveUpdateFromTexts', () => {
   it('reports failure when every source is empty or malformed', () => {
     expect(resolveUpdateFromTexts('1.0.0', [null, '', 'not json']).error).toBe('暂无可用更新来源')
     expect(resolveUpdateFromTexts('1.0.0', [null]).manifest).toBeNull()
+  })
+})
+
+/**
+ * 下载校验:响应带 content-length 且清单给了 sizeBytes 时才比对。
+ * 用本地 HTTP 服务模拟两种服务器(声明正确大小 / 声明更大但实际更短),
+ * 不依赖外网。
+ */
+describe('downloadUpdate size check', () => {
+  let root = ''
+  let server: Server | null = null
+  let baseUrl = ''
+  const payload = Buffer.from('assetdock-installer-payload')
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'mediahub-update-'))
+    server = createServer((req, res) => {
+      if (req.url === '/honest') {
+        res.writeHead(200, { 'content-length': String(payload.length) })
+        res.end(payload)
+        return
+      }
+      /* 服务器声明了比实际更长的内容,然后提前结束:模拟被截断的安装包 */
+      res.writeHead(200, { 'content-length': String(payload.length + 32) })
+      res.write(payload)
+      res.end()
+    })
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('server did not bind')
+    baseUrl = `http://127.0.0.1:${address.port}`
+  })
+  afterEach(async () => {
+    await new Promise<void>((resolve) => server?.close(() => resolve()) ?? resolve())
+    server = null
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('keeps the file when the received bytes match the manifest size', async () => {
+    const dest = join(root, 'updates', 'update.bin')
+    await downloadUpdate(`${baseUrl}/honest`, dest, () => {}, payload.length)
+    await expect(readFile(dest)).resolves.toEqual(payload)
+  })
+
+  it('deletes the partial file and throws when the size does not match', async () => {
+    const dest = join(root, 'updates', 'update.bin')
+    await expect(downloadUpdate(`${baseUrl}/honest`, dest, () => {}, payload.length + 1))
+      .rejects.toThrow('安装包大小不符')
+    await expect(stat(dest)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('skips the check when the manifest has no size or the server omits content-length', async () => {
+    const dest = join(root, 'updates', 'no-size.bin')
+    await downloadUpdate(`${baseUrl}/honest`, dest, () => {}, null)
+    await expect(readFile(dest)).resolves.toEqual(payload)
+
+    /* 服务器不给 content-length 时无法比对,保持原有行为不报错 */
+    const chunked = createServer((_req, res) => {
+      res.writeHead(200, { 'transfer-encoding': 'chunked' })
+      res.end(payload)
+    })
+    await new Promise<void>((resolve) => chunked.listen(0, '127.0.0.1', resolve))
+    const address = chunked.address()
+    if (!address || typeof address === 'string') throw new Error('server did not bind')
+    const chunkedDest = join(root, 'updates', 'chunked.bin')
+    try {
+      await downloadUpdate(`http://127.0.0.1:${address.port}/`, chunkedDest, () => {}, 1)
+      await expect(readFile(chunkedDest)).resolves.toEqual(payload)
+    } finally {
+      await new Promise<void>((resolve) => chunked.close(() => resolve()))
+    }
+  })
+})
+
+describe('resolveDownloadedUpdatePath', () => {
+  let updatesDir = ''
+  let outside = ''
+
+  beforeEach(async () => {
+    updatesDir = await mkdtemp(join(tmpdir(), 'mediahub-updates-dir-'))
+    outside = await mkdtemp(join(tmpdir(), 'mediahub-updates-outside-'))
+  })
+  afterEach(async () => {
+    await rm(updatesDir, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  })
+
+  it('accepts a downloaded installer inside the updates directory', async () => {
+    const file = join(updatesDir, 'update-1.bin')
+    await writeFile(file, 'installer')
+    await expect(resolveDownloadedUpdatePath(updatesDir, file)).resolves.toBeTruthy()
+  })
+
+  it('rejects paths outside the updates directory and missing files', async () => {
+    const outsideFile = join(outside, 'secret.exe')
+    await writeFile(outsideFile, 'nope')
+    await expect(resolveDownloadedUpdatePath(updatesDir, outsideFile)).resolves.toBeNull()
+    await expect(resolveDownloadedUpdatePath(updatesDir, join(updatesDir, 'missing.bin'))).resolves.toBeNull()
+    await expect(resolveDownloadedUpdatePath(updatesDir, '')).resolves.toBeNull()
+  })
+})
+
+describe('updateDownloadName', () => {
+  it('keeps the installer extension so the shell can launch it', () => {
+    expect(updateDownloadName('https://example.com/AssetDock-1.2.1-Setup.exe', 1)).toBe('update-1.exe')
+    expect(updateDownloadName('https://example.com/AssetDock.msi', 2)).toBe('update-2.msi')
+  })
+
+  it('falls back to .bin for unknown or unparseable URLs', () => {
+    expect(updateDownloadName('https://example.com/download', 3)).toBe('update-3.bin')
+    expect(updateDownloadName('https://example.com/file.php?f=setup.exe', 4)).toBe('update-4.bin')
+    expect(updateDownloadName('not a url', 5)).toBe('update-5.bin')
   })
 })

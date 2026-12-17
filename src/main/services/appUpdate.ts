@@ -6,13 +6,14 @@
  */
 import { createWriteStream } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import {
   compareVersion,
   parseUpdateManifest,
   type UpdateCheckResult,
   type UpdateDownloadProgress
 } from '../../shared/appUpdate'
+import { realPathWithinRoot } from './libResolve'
 
 /** 主检测地址：仓库最新 release。可用 MEDIAHUB_UPDATE_URL 覆盖为自建发布渠道 */
 export const DEFAULT_UPDATE_URL = 'https://api.github.com/repos/LingYingNX/AssetDock/releases/latest'
@@ -98,18 +99,24 @@ export async function checkForUpdate(currentVersion: string): Promise<UpdateChec
 /**
  * 流式下载更新包。destPath 的父目录会自动创建；出错时已写的部分会被清掉，
  * 不留半截安装包让下次检测误以为已经下过。
+ *
+ * `expectedBytes` 来自更新清单的 sizeBytes：响应带 content-length 时才比对，
+ * 二者任一缺失就维持原有行为（不校验）。不一致说明下载被截断或服务器给了另一个包，
+ * 直接删掉并报错——用户点「打开安装」时拿到半截 exe 比失败提示更糟。
  */
 export async function downloadUpdate(
   url: string,
   destPath: string,
-  onProgress: (p: UpdateDownloadProgress) => void
+  onProgress: (p: UpdateDownloadProgress) => void,
+  expectedBytes: number | null = null
 ): Promise<void> {
   await mkdir(dirname(destPath), { recursive: true })
   // 不设整段超时：安装包可能上百 MB，慢速网络下 60s 会把正常下载截断
   const res = await fetch(url)
   if (!res.ok || !res.body) throw new Error(`下载失败：服务器返回 ${res.status}`)
 
-  const total = Number(res.headers.get('content-length')) || null
+  const contentLength = Number(res.headers.get('content-length')) || null
+  const total = contentLength
   const write = createWriteStream(destPath)
   let received = 0
 
@@ -144,9 +151,37 @@ export async function downloadUpdate(
     await rm(destPath, { force: true }).catch(() => {})
     throw e instanceof Error ? e : new Error('下载中断')
   }
+
+  if (expectedBytes != null && contentLength != null && received !== expectedBytes) {
+    await rm(destPath, { force: true }).catch(() => {})
+    throw new Error(`安装包大小不符（收到 ${received} 字节，清单为 ${expectedBytes} 字节），已删除，请重试`)
+  }
 }
 
 /** 下载落盘目录：userData/updates，与素材库隔离，清库不影响更新缓存 */
 export function updateCacheDir(userData: string): string {
   return join(userData, 'updates')
+}
+
+/* 允许保留的安装包扩展名：shell.openPath 按扩展名选择处理程序，存成 .bin 双击/打开都不会启动安装器 */
+const INSTALLER_EXTENSIONS = new Set(['.exe', '.msi', '.msix', '.dmg', '.pkg', '.appimage', '.deb', '.rpm', '.zip', '.7z'])
+
+/** 下载文件名：保留 URL 里的安装包扩展名，识别不了就退回 .bin */
+export function updateDownloadName(url: string, now = Date.now()): string {
+  let ext = ''
+  try {
+    ext = extname(new URL(url).pathname).toLowerCase()
+  } catch {
+    ext = ''
+  }
+  return `update-${now}${INSTALLER_EXTENSIONS.has(ext) ? ext : '.bin'}`
+}
+
+/**
+ * 已下载安装包的打开前校验：真实路径必须落在 updates 目录内。
+ * 单独导出是为了能直接测「越界路径返回 null」，handler 只负责 shell.openPath。
+ */
+export async function resolveDownloadedUpdatePath(updatesDir: string, filePath: string): Promise<string | null> {
+  if (!filePath) return null
+  return realPathWithinRoot(updatesDir, filePath)
 }

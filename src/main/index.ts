@@ -12,7 +12,7 @@ import { destroyTrayMenu, hideTrayMenu, isTrayMenuVisible, showTrayMenu } from '
 import { registerMediaProtocol } from './services/media'
 import { listLibraries, getAppState, setAppState } from './services/store'
 import { resolveWithinAnyLibrary } from './services/libResolve'
-import { checkForUpdate, downloadUpdate, updateCacheDir } from './services/appUpdate'
+import { checkForUpdate, downloadUpdate, resolveDownloadedUpdatePath, updateCacheDir, updateDownloadName } from './services/appUpdate'
 import { stopLocalInferenceOnQuit } from './services/localInference'
 import { send } from './events'
 import { drainRuntimeLog, errorCode, initRuntimeLog, runtimeLog } from './services/runtimeLog'
@@ -300,7 +300,7 @@ if (!app.requestSingleInstanceLock()) {
 
   /* 下载进度走事件通道而不是 invoke 返回值：流式下载耗时不可控，
      invoke 只能在结束时给一次结果，进度条要靠主进程持续推送。 */
-  ipcMain.handle('app:downloadUpdate', async (_e, url: string) => {
+  ipcMain.handle('app:downloadUpdate', async (_e, url: string, sizeBytes: number | null = null) => {
     // 渲染层只能触发 http(s) 下载：主进程的 fetch 不该被用来探测/读取本地文件
     let protocol = ''
     try {
@@ -309,13 +309,27 @@ if (!app.requestSingleInstanceLock()) {
       return { ok: false, error: '无效的下载地址' }
     }
     if (protocol !== 'https:' && protocol !== 'http:') return { ok: false, error: '不支持的下载地址' }
-    const dest = join(updateCacheDir(app.getPath('userData')), `update-${Date.now()}.bin`)
+    /* 清单声明的大小来自渲染层传入的 manifest；只接受正整数，其余按“未提供”处理 */
+    const expected = typeof sizeBytes === 'number' && Number.isFinite(sizeBytes) && sizeBytes > 0
+      ? Math.trunc(sizeBytes)
+      : null
+    const dest = join(updateCacheDir(app.getPath('userData')), updateDownloadName(url))
     try {
-      await downloadUpdate(url, dest, (p) => send('update:progress', p))
+      await downloadUpdate(url, dest, (p) => send('update:progress', p), expected)
       return { ok: true, path: dest }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : '下载失败' }
     }
+  })
+
+  /* 打开已下载的安装包。路径必须 realpath 后仍落在 userData/updates 内：
+     渲染层被注入时不能借这个入口打开任意磁盘文件。 */
+  ipcMain.handle('app:openDownloadedUpdate', async (_e, filePath: string) => {
+    if (typeof filePath !== 'string' || !filePath) return { error: '安装包路径无效' }
+    const real = await resolveDownloadedUpdatePath(updateCacheDir(app.getPath('userData')), filePath)
+    if (!real) return { error: '只能打开已下载的安装包' }
+    const fallback = await shell.openPath(real)
+    return fallback ? { error: fallback } : { ok: true }
   })
 
   // dev 下开放本地 HTTP 桥:GET /<token>/<js 表达式> 在渲染进程执行并返回 JSON,供无头验证脚本使用。
