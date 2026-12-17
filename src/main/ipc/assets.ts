@@ -7,8 +7,8 @@ import {
   pruneFolderStyles,
   listFolderOrders, replaceFolderOrders, listFolderStyles, setFolderStyles, listAssetPage, updateAsset, getLibrary, sanitizeAssetPatch, assetById,
   upsertScanned, addPurgedPaths, clearPurgedPaths, getAppState, trashAssets, type AssetPatch,
-  listDeletedFolders, isPathInDeletedFolder, markFoldersDeleted,
-  restoreFoldersDeleted, clearFolderTombstones,
+  listDeletedFolders, listDeletedFoldersDetailed, isPathInDeletedFolder, markFoldersDeleted,
+  restoreFoldersVisible, clearFolderTombstones,
   renameDeletedFolders, folderChainFor
 } from '../services/store'
 import { ensureLibraryStorage, hasLibDb } from '../services/libraryDb'
@@ -330,15 +330,30 @@ export function registerAssetsIpc(): void {
     }
   })
 
+  /* 回收站「已删除的文件夹」:返回 path + deleted_at，恢复入口在渲染层 */
+  ipcMain.handle('folders:deleted', (_e, libraryId: number) => {
+    const s = scopeFor(libraryId)
+    if (!s) return { error: '素材库不存在' }
+    try {
+      return { folders: listDeletedFoldersDetailed(s.db, libraryId) }
+    } catch {
+      return { error: '无法读取已删除的文件夹' }
+    } finally {
+      releaseScope(s)
+    }
+  })
+
   ipcMain.handle('folders:restore', async (_e, libraryId: number, relPath: string | string[]) => {
     const s = scopeFor(libraryId)
     if (!s) return { error: '素材库不存在' }
     try {
       const paths = [...new Set((Array.isArray(relPath) ? relPath : [relPath]).filter((path) => typeof path === 'string' && path))]
-      const restored = restoreFoldersDeleted(s.db, libraryId, paths)
-      if (restored === 0) return { error: '没有可恢复的文件夹' }
+      /* 只摘目标自身的墓碑；被隐藏的祖先一并摘掉并回传，否则目录树与素材目录链里
+         这个目录仍然不可见（folderChainFor 遇到祖先墓碑就整段返回空） */
+      const result = restoreFoldersVisible(s.db, libraryId, paths)
+      if (result.restored === 0 && result.ancestors.length === 0) return { error: '没有可恢复的文件夹' }
       invalidateFolderList(libraryId)
-      return { ok: true, restored }
+      return { ok: true, restored: result.restored, ancestors: result.ancestors }
     } catch (error) {
       return { error: error instanceof Error ? error.message : '无法恢复文件夹' }
     } finally {

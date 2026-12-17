@@ -10,6 +10,8 @@ export interface EmptyStateInput {
   search: string
   filters: Filters
   stripColor: string | null
+  /** 回收站里没有素材、但还有可恢复的已删除文件夹:不能说「回收站是空的」 */
+  hasDeletedFolders?: boolean
 }
 
 export interface EmptyStateCopy {
@@ -20,7 +22,12 @@ export interface EmptyStateCopy {
 
 export function emptyStateFor(input: EmptyStateInput): EmptyStateCopy {
   if (input.nav === 'trash') {
-    return { kind: 'trash', title: '回收站是空的', action: 'backAll' }
+    /* 已删除文件夹区块仍在页面上，用户还有可恢复的内容，不能报「回收站是空的」 */
+    return {
+      kind: 'trash',
+      title: input.hasDeletedFolders ? '回收站里没有素材' : '回收站是空的',
+      action: 'backAll'
+    }
   }
   if (input.mode === 'empty') {
     return { kind: 'library', title: '还没有素材库', action: 'newLibrary' }

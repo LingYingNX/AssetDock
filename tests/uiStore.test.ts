@@ -237,7 +237,8 @@ describe('UI store', () => {
   it('moves a trashed folder tree to uncategorized and keeps it undoable', async () => {
     const count = vi.fn().mockResolvedValue({ count: 3 })
     const trash = vi.fn().mockResolvedValue({ ok: true, affectedAssets: 3, paths: ['tree', 'treehouse'] })
-    vi.stubGlobal('window', { confirm: () => true, windowApi: { folders: { count, trash } } })
+    const deleted = vi.fn().mockResolvedValue({ folders: [{ path: 'tree', deletedAt: '2026-12-17 08:00:00' }] })
+    vi.stubGlobal('window', { confirm: () => true, windowApi: { folders: { count, trash, deleted } } })
     const { useUI } = await import('../src/renderer/src/store/ui')
     useUI.setState({
       tabs: [{ id: 'library-1', name: 'Library', libraryId: 1 }],
@@ -292,9 +293,10 @@ describe('UI store', () => {
   })
 
   it('restores a soft-deleted folder and puts its assets back in the folder chain', async () => {
-    const restore = vi.fn().mockResolvedValue({ ok: true })
+    const restore = vi.fn().mockResolvedValue({ ok: true, restored: 1, ancestors: [] })
     const list = vi.fn().mockResolvedValue({ paths: ['tree', 'tree/child', 'treehouse'] })
-    vi.stubGlobal('window', { windowApi: { folders: { restore, list } } })
+    const deleted = vi.fn().mockResolvedValue({ folders: [] })
+    vi.stubGlobal('window', { windowApi: { folders: { restore, list, deleted } } })
     const { useUI } = await import('../src/renderer/src/store/ui')
     const a1 = { id: 'a1', libraryId: 1, relPath: 'tree/a.png', type: 'image' as const, format: 'JPG' as const, name: 'a', sizeBytes: 1, importedAt: '2026-09-05T00:00', rating: 0 as const, favorite: false, tags: [], folders: [], note: '', palette: [] }
     useUI.setState({
@@ -541,6 +543,33 @@ describe('restoreUiPrefs', () => {
     expect(s.tagGroups).toEqual({})
     // 胶片带默认展开:老库里没有这个键时不能把用户的传送带弄没
     expect(s.stripOpen).toBe(true)
+    // 撤销栈默认空:没有存过时 Ctrl+Z 应明确地「没有可撤销的删除」
+    expect(s.folderUndoStack).toEqual([])
+  })
+
+  it('restores the persisted folder undo stack so Ctrl+Z survives a restart', async () => {
+    const s = await load(JSON.stringify({
+      folderUndoStack: [
+        { libraryId: 3, paths: ['tree'], label: 'tree', count: 2 },
+        { libraryId: 3, paths: ['tree/child', 'other'], label: '2 个文件夹', count: 0 }
+      ]
+    }))
+    expect(s.folderUndoStack).toEqual([
+      { libraryId: 3, paths: ['tree'], label: 'tree', count: 2 },
+      { libraryId: 3, paths: ['tree/child', 'other'], label: '2 个文件夹', count: 0 }
+    ])
+  })
+
+  it('drops the whole undo stack when a stored entry is malformed', async () => {
+    const s = await load(JSON.stringify({
+      folderUndoStack: [
+        { libraryId: 1, paths: ['tree'], label: 'tree', count: 1 },
+        { libraryId: 'x', paths: [], label: 'broken', count: 0 }
+      ]
+    }))
+    expect(s.folderUndoStack).toEqual([])
+    const notArray = await load(JSON.stringify({ folderUndoStack: 'tree' }))
+    expect(notArray.folderUndoStack).toEqual([])
   })
 
   it('ignores malformed JSON instead of throwing', async () => {

@@ -418,11 +418,41 @@ export function deleteFolderTree(d: Database, libraryId: number, folderPath: str
   })()
 }
 
+/** 软删除的文件夹条目:path 用于恢复，deletedAt 用于回收站的「已删除的文件夹」列表。 */
+export interface DeletedFolderEntry {
+  path: string
+  /** SQLite datetime('now') 的 UTC 文本（`YYYY-MM-DD HH:MM:SS`），渲染层按 UTC 解析 */
+  deletedAt: string
+}
+
 /** 导航栏删除的文件夹只做软删除:磁盘目录和素材行原地保留，撤销时无需搬文件。 */
-export function listDeletedFolders(d: Database, libraryId: number): string[] {
+export function listDeletedFoldersDetailed(d: Database, libraryId: number): DeletedFolderEntry[] {
   return (d
-    .prepare('SELECT path FROM deleted_folders WHERE library_id = ? ORDER BY path')
-    .all(libraryId) as { path: string }[]).map((row) => row.path)
+    .prepare('SELECT path, deleted_at FROM deleted_folders WHERE library_id = ? ORDER BY path')
+    .all(libraryId) as { path: string; deleted_at: string }[]).map((row) => ({
+      path: row.path,
+      deletedAt: row.deleted_at
+    }))
+}
+
+/** 只要路径的调用点走这里，避免再写一份 SELECT（回收站列表用 detailed 版本）。 */
+export function listDeletedFolders(d: Database, libraryId: number): string[] {
+  return listDeletedFoldersDetailed(d, libraryId).map((entry) => entry.path)
+}
+
+/**
+ * 路径被哪些祖先墓碑隐藏。恢复只摘自身墓碑，父级墓碑仍在时 `folderChainFor`
+ * 仍返回空——调用方必须把这一点告诉用户，不能静默恢复一个看不见的目录。
+ */
+export function deletedAncestorsOf(path: string, deletedFolders: readonly string[]): string[] {
+  const hidden = new Set(deletedFolders)
+  const parts = path.split('/').filter(Boolean)
+  const ancestors: string[] = []
+  for (let i = 1; i < parts.length; i++) {
+    const ancestor = parts.slice(0, i).join('/')
+    if (hidden.has(ancestor)) ancestors.push(ancestor)
+  }
+  return ancestors
 }
 
 export function isPathInDeletedFolder(path: string, deletedFolders: readonly string[]): boolean {
@@ -445,14 +475,36 @@ export function restoreFolderDeleted(d: Database, libraryId: number, folderPath:
   return d.prepare('DELETE FROM deleted_folders WHERE library_id = ? AND path = ?').run(libraryId, folderPath).changes > 0
 }
 
-export function restoreFoldersDeleted(d: Database, libraryId: number, folderPaths: readonly string[]): number {
+export interface FolderRestoreResult {
+  restored: number
+  /** 为了让目标重新可见而一并摘掉的上级墓碑（按路径排序） */
+  ancestors: string[]
+}
+
+/**
+ * 恢复文件夹并保证它真的可见。只摘目标路径自己的墓碑——子目录当初若单独删过，
+ * 它自己的墓碑保留，恢复父级不会顺手把子目录放出来。
+ *
+ * 但 `folderChainFor` 遇到任一祖先墓碑就整段返回空：父级仍被隐藏时，只摘子目录
+ * 墓碑等于恢复了一个看不见的目录。这里连同被删的祖先一起摘掉，并把祖先路径
+ * 返回给界面，让用户知道「上级文件夹也被一起恢复了」，而不是静默。
+ */
+export function restoreFoldersVisible(
+  d: Database,
+  libraryId: number,
+  folderPaths: readonly string[]
+): FolderRestoreResult {
   const remove = d.prepare('DELETE FROM deleted_folders WHERE library_id = ? AND path = ?')
   return d.transaction(() => {
     let restored = 0
+    const ancestors = new Set<string>()
     for (const folderPath of folderPaths) {
       if (remove.run(libraryId, folderPath).changes > 0) restored++
+      for (const ancestor of deletedAncestorsOf(folderPath, listDeletedFolders(d, libraryId))) {
+        if (remove.run(libraryId, ancestor).changes > 0) ancestors.add(ancestor)
+      }
     }
-    return restored
+    return { restored, ancestors: [...ancestors].sort() }
   })()
 }
 

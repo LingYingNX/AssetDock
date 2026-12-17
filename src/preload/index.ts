@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { AssetImportResponse, AssetListResponse, AssetListPage, AssetRowsResponse, DedupRule, DedupScanResult, EventChannelMap, FolderListResponse, InferTagsResult } from '../shared/types'
+import type { AssetImportResponse, AssetListResponse, AssetListPage, AssetRowsResponse, DeletedFolderInfo, DedupRule, DedupScanResult, EventChannelMap, FolderListResponse, InferTagsResult } from '../shared/types'
 import type { DocumentPreview } from '../shared/types'
 import type { UpdateCheckResult } from '../shared/appUpdate'
 import type {
@@ -80,7 +80,11 @@ const api = {
       ipcRenderer.invoke('folders:count', libraryId, path),
     trash: (libraryId: number, path: string | string[]): Promise<{ ok: true; affectedAssets: number; paths: string[] } | { error: string }> =>
       ipcRenderer.invoke('folders:trash', libraryId, path),
-    restore: (libraryId: number, path: string | string[]): Promise<{ ok: true; restored: number } | { error: string }> =>
+    /** 回收站「已删除的文件夹」:软删除路径与删除时间 */
+    deleted: (libraryId: number): Promise<{ folders: DeletedFolderInfo[] } | { error: string }> =>
+      ipcRenderer.invoke('folders:deleted', libraryId),
+    /** 恢复文件夹；ancestors 是为让其重新可见而一并摘掉的上级墓碑 */
+    restore: (libraryId: number, path: string | string[]): Promise<{ ok: true; restored: number; ancestors: string[] } | { error: string }> =>
       ipcRenderer.invoke('folders:restore', libraryId, path),
     rename: (libraryId: number, path: string, name: string): Promise<{ path: string } | { error: string }> =>
       ipcRenderer.invoke('folders:rename', libraryId, path, name),

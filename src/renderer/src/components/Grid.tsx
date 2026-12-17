@@ -1,15 +1,17 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
 import { useUI } from '../store/ui'
-import { queryAssets } from '../data/query'
+import { queryAssets, formatFullDate } from '../data/query'
 import { DEFAULT_FILTERS } from '../data/query'
 import { emptyStateFor } from '../data/empty-state'
+import { deletedFolderIso, sortDeletedFolders } from '../data/trash-folders'
 import { FALLBACK_THUMB_AR, thumbRatio } from '../data/thumb-ratio'
 import { fitColumns } from '../data/colw'
 import { marqueeHits, marqueeRect, type MarqueeCandidate } from '../data/marquee'
 import type { Asset } from '../data/types'
 import { Card, type SelectionOrder } from './Card'
 import { EmptyState } from './EmptyState'
+import { Icon } from './Icons'
 
 const LHEAD_COLS = ['', '文件名', '类型', '分辨率', '大小', '时长', '导入时间', '']
 /* 文件夹切换是高频操作。原阈值 500 会让真实库中 285~319 项的目录切换重建整组卡片,
@@ -74,6 +76,9 @@ export function Grid(): React.JSX.Element {
   const setNav = useUI((s) => s.setNav)
   const createLibraryFlow = useUI((s) => s.createLibraryFlow)
   const emptyTrash = useUI((s) => s.emptyTrash)
+  const deletedFolders = useUI((s) => s.deletedFolders)
+  const refreshDeletedFolders = useUI((s) => s.refreshDeletedFolders)
+  const restoreDeletedFolder = useUI((s) => s.restoreDeletedFolder)
   const reloadActiveLibrary = useUI((s) => s.reloadActiveLibrary)
   const tabs = useUI((s) => s.tabs)
   const activeTabId = useUI((s) => s.activeTabId)
@@ -94,6 +99,12 @@ export function Grid(): React.JSX.Element {
     wrapRef.current?.scrollTo({ top: 0 })
   }, [resetKey])
 
+  /* 进入回收站(或切库后仍停在回收站)时读一次已删除文件夹:软删除没有撤销入口时
+     这是重启后唯一能看到并恢复这些目录的地方 */
+  useEffect(() => {
+    if (nav === 'trash') refreshDeletedFolders()
+  }, [nav, activeTabId, refreshDeletedFolders])
+
   useEffect(() => {
     const el = wrapRef.current
     if (!el) return
@@ -104,6 +115,9 @@ export function Grid(): React.JSX.Element {
   }, [])
 
   const canEmpty = tabs.find((t) => t.id === activeTabId)?.libraryId != null
+  /* 已删除文件夹按库校验:切库瞬间 store 里可能还是上一个库的结果 */
+  const activeLibraryId = tabs.find((t) => t.id === activeTabId)?.libraryId ?? null
+  const trashFolders = deletedFolders && deletedFolders.libraryId === activeLibraryId ? deletedFolders.folders : []
 
   /* 刷选中途的收尾入口。组件卸载时必须也能摘掉全局监听,否则监听会活过这个 Grid。 */
   const dragTeardownRef = useRef<(() => void) | null>(null)
@@ -185,7 +199,14 @@ export function Grid(): React.JSX.Element {
     window.addEventListener('blur', onCancel)
     window.addEventListener('pointercancel', onCancel)
   }
-  const trashHeader = nav === 'trash' ? <TrashHeader canEmpty={canEmpty} onEmpty={emptyTrash} /> : null
+  const trashHeader = nav === 'trash' ? (
+    <TrashHeader
+      canEmpty={canEmpty}
+      onEmpty={emptyTrash}
+      folders={trashFolders}
+      onRestoreFolder={restoreDeletedFolder}
+    />
+  ) : null
   const wrapProps = { onMouseDown: startMarquee }
   const marqueeOverlay = marquee ? <div className="marquee" style={marquee} /> : null
 
@@ -198,7 +219,14 @@ export function Grid(): React.JSX.Element {
         </div>
       )
     }
-    const empty = emptyStateFor({ mode, nav, search, filters, stripColor })
+    const empty = emptyStateFor({
+      mode,
+      nav,
+      search,
+      filters,
+      stripColor,
+      hasDeletedFolders: trashFolders.length > 0
+    })
     const clearFilters = (): void => {
       clearSelection()
       setSearch('')
@@ -502,17 +530,52 @@ function WaterColumn({
   )
 }
 
-function TrashHeader({ canEmpty, onEmpty }: { canEmpty: boolean; onEmpty: () => void }): React.JSX.Element {
+function TrashHeader({
+  canEmpty,
+  onEmpty,
+  folders,
+  onRestoreFolder
+}: {
+  canEmpty: boolean
+  onEmpty: () => void
+  folders: { path: string; deletedAt: string }[]
+  onRestoreFolder: (path: string) => void
+}): React.JSX.Element {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 22px 0' }}>
-      <span style={{ fontSize: 11.5, color: 'var(--t3)' }}>回收站中的素材 · 恢复:右键 →「从回收站恢复」</span>
-      {canEmpty && (
-        <button className="btn-clear" style={{ marginLeft: 'auto' }} onClick={onEmpty}>
-          清空回收站(删除磁盘文件)
-        </button>
+    <div className="trash-head">
+      <div className="trash-head-row">
+        <span className="trash-head-hint">回收站中的素材 · 恢复:右键 →「从回收站恢复」</span>
+        {canEmpty && (
+          <button className="btn-clear trash-empty" onClick={onEmpty}>
+            清空回收站(删除磁盘文件)
+          </button>
+        )}
+      </div>
+      {folders.length > 0 && (
+        <section className="trash-folders" aria-label="已删除的文件夹">
+          <div className="trash-folders-title">已删除的文件夹 · 磁盘文件仍在,恢复后回到原位</div>
+          <ul className="trash-folders-list">
+            {sortDeletedFolders(folders).map((folder) => (
+              <li key={folder.path} className="trash-folder-row">
+                <Icon name="folder" className="trash-folder-icon" />
+                <span className="trash-folder-path" title={folder.path}>{folder.path}</span>
+                <span className="trash-folder-time">{formatDeletedAt(folder.deletedAt)}</span>
+                <button className="btn-clear trash-folder-restore" onClick={() => onRestoreFolder(folder.path)}>
+                  恢复
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   )
+}
+
+/** 删除时间是 SQLite 的 UTC 文本；解析失败就原样显示，不让时间列变成空白 */
+function formatDeletedAt(raw: string): string {
+  const iso = deletedFolderIso(raw)
+  return iso ? formatFullDate(iso) : raw
 }
 
 export type { Virtualizer }

@@ -178,6 +178,13 @@ export interface FolderListResponse {
   paths: string[]
 }
 
+/** folders:deleted 条目：软删除的文件夹（磁盘与素材行都还在，可恢复） */
+export interface DeletedFolderInfo {
+  path: string
+  /** SQLite `datetime('now')` 的 UTC 文本，格式 `YYYY-MM-DD HH:MM:SS` */
+  deletedAt: string
+}
+
 /**
  * assets:changed payload(S1-7):
  * - assetIds 缺省/空 = 全量重拉(文件夹操作、批量导入等结构性变化)

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Asset, LibraryTab, NavKey } from '../data/types'
+import type { DeletedFolderInfo } from '../../../shared/types'
 import { TAGS } from '../data/dataset'
 import { DEFAULT_FILTERS, queryAssets, queryLightboxAssets, type Filters } from '../data/query'
 import { optimisticFolderMove, rebaseFolderPath } from '../data/folder-drag'
@@ -124,6 +125,8 @@ interface UiPrefs {
   /** 灯箱底部胶片带是否展开:收起后仍留一条可点开的窄条 */
   stripOpen: boolean
   display: DisplayPrefs
+  /** 最近删除的文件夹栈:落盘后重启仍可 Ctrl+Z 撤销最近一次删除 */
+  folderUndoStack: FolderUndoEntry[]
 }
 
 interface LibraryView {
@@ -147,6 +150,32 @@ function parseNav(value: unknown): NavKey {
 function parseCollapsedFolders(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.filter((v): v is string => typeof v === 'string' && v !== '')
+}
+
+/**
+ * 校验撤销栈:条目必须带合法库 id 与非空路径数组,label/count 缺失时补默认。
+ * 任一条目坏掉就整段退空——撤销一条指向不存在文件夹的记录只会弹出失败提示，
+ * 不如让 Ctrl+Z 明确地“没有可撤销的删除”。
+ */
+function parseFolderUndoStack(value: unknown): FolderUndoEntry[] {
+  if (!Array.isArray(value)) return []
+  const entries: FolderUndoEntry[] = []
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') return []
+    const item = raw as Partial<Record<keyof FolderUndoEntry, unknown>>
+    const libraryId = Number(item.libraryId)
+    const paths = Array.isArray(item.paths)
+      ? item.paths.filter((p): p is string => typeof p === 'string' && p !== '')
+      : []
+    if (!Number.isInteger(libraryId) || paths.length === 0) return []
+    entries.push({
+      libraryId,
+      paths,
+      label: typeof item.label === 'string' && item.label ? item.label : (paths[0].split('/').pop() ?? paths[0]),
+      count: Number.isFinite(Number(item.count)) ? Math.max(0, Math.trunc(Number(item.count))) : 0
+    })
+  }
+  return entries.slice(-20)
 }
 
 /**
@@ -205,7 +234,8 @@ function persistUiPrefs(): void {
       modelHdrBlur: s.modelHdrBlur,
       tagGroups: s.tagGroups,
       stripOpen: s.stripOpen,
-      display: s.display
+      display: s.display,
+      folderUndoStack: s.folderUndoStack
     }
     void window.windowApi.state.set(UI_PREFS_KEY, JSON.stringify(prefs)).catch(() => {})
   } catch { /* ignore */ }
@@ -292,7 +322,8 @@ export async function restoreUiPrefs(): Promise<void> {
         modelHdrBlur: hdr.blur,
         tagGroups: parseTagGroups(parsed.tagGroups),
         display: parseDisplay(parsed.display),
-        stripOpen: parsed.stripOpen !== false
+        stripOpen: parsed.stripOpen !== false,
+        folderUndoStack: parseFolderUndoStack(parsed.folderUndoStack)
       })
     } catch {
       /* 界面偏好损坏:保持默认 */
@@ -465,9 +496,15 @@ interface UIState {
   moveFolder: (source: string, target: string, placement: 'before' | 'after' | 'inside') => void
   moveFolderToLibrary: (sourceLibraryId: number, path: string, targetLibraryId: number, destFolder?: string) => void
   trashFolder: (path: string | string[]) => void
-  /** 最近删除的文件夹栈；Ctrl+Z 从栈顶恢复 */
+  /** 最近删除的文件夹栈；Ctrl+Z 从栈顶恢复（随 uiPrefs 持久化，重启后仍可撤销） */
   folderUndoStack: FolderUndoEntry[]
   undoFolderDelete: () => boolean
+  /** 回收站「已删除的文件夹」:软删除的目录与删除时间;null 表示尚未加载 */
+  deletedFolders: { libraryId: number; folders: DeletedFolderInfo[] } | null
+  /** 重新读取当前库的已删除文件夹列表 */
+  refreshDeletedFolders: () => void
+  /** 从回收站恢复一个已删除文件夹（与 Ctrl+Z 共用恢复链路） */
+  restoreDeletedFolder: (path: string) => void
   /** 侧栏文件夹多选(带库 id:切库不会把旧库的选中带过来) */
   folderSelection: { libraryId: number; paths: string[]; anchor: string | null } | null
   clickFolder: (
@@ -668,6 +705,34 @@ function trimAssetCache(): void {
     if (oldest == null) return
     assetCache.delete(oldest)
   }
+}
+
+/**
+ * 恢复文件夹成功后的内存同步：Ctrl+Z 与回收站的「恢复」共用。
+ * 目录树读失败时退回全量刷新——把只恢复了一半的状态留在界面上比多等一次更危险。
+ */
+function applyRestoredFolders(libraryId: number, restoredPaths: readonly string[], paths: string[] | null): void {
+  const activeLibraryId = useUI.getState().tabs.find((x) => x.id === useUI.getState().activeTabId)?.libraryId ?? null
+  if (paths == null) {
+    if (activeLibraryId === libraryId) useUI.getState().reloadActiveLibrary()
+    return
+  }
+  if (activeLibraryId !== libraryId) {
+    folderCache.set(libraryId, paths)
+    return
+  }
+  const restoreAsset = (asset: Asset): Asset =>
+    asset.libraryId === libraryId && isUnderAnyFolder(asset.relPath, restoredPaths)
+      ? { ...asset, folders: foldersFromRelPath(asset.relPath ?? '').filter((item) => paths.includes(item)) }
+      : asset
+  useUI.setState((s) => ({
+    folderPaths: paths,
+    physicalFolderPaths: paths,
+    assets: s.assets.map(restoreAsset)
+  }))
+  folderCache.set(libraryId, paths)
+  const cached = assetCache.get(libraryId)
+  if (cached) assetCache.set(libraryId, cached.map(restoreAsset))
 }
 
 /** 彻底删除成功后直接从内存摘掉;大库不再为一次清理全量重拉所有分页 */
@@ -1192,6 +1257,7 @@ export const useUI = create<UIState>((set, get) => {
     folderStyles: {},
     folderSelection: null,
     folderUndoStack: [],
+    deletedFolders: null,
     collapsedFolders: [],
     toggleFolderCollapsed: (path) => {
       set((s) => ({
@@ -1505,6 +1571,10 @@ export const useUI = create<UIState>((set, get) => {
         }
         const stale = folderCache.get(libraryId)
         if (stale) folderCache.set(libraryId, stale.filter((item) => !isUnderAnyFolder(item, deletedPaths)))
+        /* 回收站里可能正开着:列表要立刻反映这次删除，不必等用户切视图 */
+        get().refreshDeletedFolders()
+        /* 撤销栈随 uiPrefs 落盘:重启后 Ctrl+Z 仍能撤销这次删除 */
+        persistUiPrefs()
         get().showToast(
           r.affectedAssets > 0
             ? `已删除「${label}」，${r.affectedAssets} 个素材已回到未分类`
@@ -1518,42 +1588,71 @@ export const useUI = create<UIState>((set, get) => {
       const entry = get().folderUndoStack[get().folderUndoStack.length - 1]
       if (!entry) return false
       set((s) => ({ folderUndoStack: s.folderUndoStack.slice(0, -1) }))
+      persistUiPrefs()
       const activeLibraryId = get().tabs.find((x) => x.id === get().activeTabId)?.libraryId ?? null
       void window.windowApi.folders.restore(entry.libraryId, entry.paths).then(async (r) => {
         if ('error' in r) {
           set((s) => ({ folderUndoStack: [...s.folderUndoStack, entry].slice(-20) }))
+          persistUiPrefs()
           get().showToast(r.error, 'warn')
           return
         }
+        const note = r.ancestors.length > 0 ? `，同时恢复了上级「${r.ancestors.join('、')}」` : ''
         if (activeLibraryId !== entry.libraryId) {
           dirtyLibraries.add(entry.libraryId)
-          get().showToast(`已恢复「${entry.label}」`)
+          get().showToast(`已恢复「${entry.label}」${note}`)
           return
         }
         const folders = await window.windowApi.folders.list(entry.libraryId).catch(() => null)
-        if (!folders || !('paths' in folders)) {
-          get().reloadActiveLibrary()
-          return
-        }
-        const paths = folders.paths
-        const restoreAsset = (asset: Asset): Asset =>
-          asset.libraryId === entry.libraryId && isUnderAnyFolder(asset.relPath, entry.paths)
-            ? { ...asset, folders: foldersFromRelPath(asset.relPath ?? '').filter((item) => paths.includes(item)) }
-            : asset
-        set((s) => ({
-          folderPaths: paths,
-          physicalFolderPaths: paths,
-          assets: s.assets.map(restoreAsset)
-        }))
-        folderCache.set(entry.libraryId, paths)
-        const cached = assetCache.get(entry.libraryId)
-        if (cached) assetCache.set(entry.libraryId, cached.map(restoreAsset))
-        get().showToast(`已恢复「${entry.label}」`)
+        applyRestoredFolders(entry.libraryId, entry.paths, folders && 'paths' in folders ? folders.paths : null)
+        get().refreshDeletedFolders()
+        get().showToast(`已恢复「${entry.label}」${note}`)
       }).catch(() => {
         set((s) => ({ folderUndoStack: [...s.folderUndoStack, entry].slice(-20) }))
+        persistUiPrefs()
         get().showToast('恢复文件夹失败,请重试', 'warn')
       })
       return true
+    },
+    refreshDeletedFolders: () => {
+      const t = get().tabs.find((x) => x.id === get().activeTabId)
+      const libraryId = t?.libraryId
+      if (libraryId == null) {
+        set({ deletedFolders: null })
+        return
+      }
+      void window.windowApi.folders.deleted(libraryId).then((r) => {
+        /* 切库后返回的旧结果不能盖到新库的回收站上 */
+        if (get().tabs.find((x) => x.id === get().activeTabId)?.libraryId !== libraryId) return
+        set({ deletedFolders: { libraryId, folders: 'folders' in r ? r.folders : [] } })
+        if ('error' in r) get().showToast(r.error, 'warn')
+      }).catch(() => {
+        /* 读失败就当作未知(null):界面不会替用户断言「没有已删除的文件夹」 */
+        set({ deletedFolders: null })
+        get().showToast('无法读取已删除的文件夹', 'warn')
+      })
+    },
+    restoreDeletedFolder: (path) => {
+      const t = get().tabs.find((x) => x.id === get().activeTabId)
+      const libraryId = t?.libraryId
+      if (libraryId == null) return
+      /* 与 Ctrl+Z 共用同一条恢复链路:摘自身墓碑、必要时摘祖先墓碑、回读目录树并恢复素材目录链 */
+      const label = path.split('/').pop() ?? path
+      void window.windowApi.folders.restore(libraryId, [path]).then(async (r) => {
+        if ('error' in r) {
+          get().showToast(r.error, 'warn')
+          get().refreshDeletedFolders()
+          return
+        }
+        const note = r.ancestors.length > 0 ? `，同时恢复了上级「${r.ancestors.join('、')}」` : ''
+        const folders = await window.windowApi.folders.list(libraryId).catch(() => null)
+        applyRestoredFolders(libraryId, [path], folders && 'paths' in folders ? folders.paths : null)
+        get().refreshDeletedFolders()
+        get().showToast(`已恢复「${label}」${note}`)
+      }).catch(() => {
+        get().showToast('恢复文件夹失败,请重试', 'warn')
+        get().refreshDeletedFolders()
+      })
     },
     moveAssetsToFolder: (assetIds, folder) => {
       const t = get().tabs.find((x) => x.id === get().activeTabId)

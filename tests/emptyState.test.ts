@@ -30,6 +30,17 @@ describe('empty state copy', () => {
     })).toMatchObject({ kind: 'library', action: 'backAll' })
   })
 
+  it('does not call the trash empty while deleted folders are still recoverable', () => {
+    expect(emptyStateFor({
+      mode: 'library',
+      nav: 'trash',
+      search: '',
+      filters: DEFAULT_FILTERS,
+      stripColor: null,
+      hasDeletedFolders: true
+    })).toMatchObject({ kind: 'trash', title: '回收站里没有素材', action: 'backAll' })
+  })
+
   it('offers to create a library when no library is bound', () => {
     expect(emptyStateFor({
       mode: 'empty',
