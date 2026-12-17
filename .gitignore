@@ -6,6 +6,8 @@ models/
 artifacts/
 design-review/
 .agents/
+# Serena 的 MCP 工程索引与本地记忆:工具产物,不入库(目录自带 .gitignore 只管 cache)
+.serena/
 
 # 只推送源码：AI 说明、知识库/规范、工具产物、设计稿、启动脚本不入库
 AGENTS.md
