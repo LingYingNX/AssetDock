@@ -11,7 +11,7 @@
   display:grid;
   grid-template-columns:var(--rail-nav) minmax(0,1fr) var(--rail-insp);
   min-height:0;
-  transition:grid-template-columns var(--dur-base) var(--ease-in-out)
+  transition:grid-template-columns var(--dur-base) var(--ease-in-out),filter var(--dur-fast) var(--ease-out)
 }
 .layout.insp-hidden{grid-template-columns:var(--rail-nav) minmax(0,1fr) 0}
 /* 设计基准 1920×1080 以下:侧栏与检查器各收窄一档,把宽度让给素材网格。
