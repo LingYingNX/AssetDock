@@ -98,6 +98,10 @@
 - **WHEN** 用户打开 30MB 以上的 FBX 或 GLB
 - **THEN** 舞台显示加载百分比,完成后提示消失且模型可见
 
+#### Scenario: 加载期间切换素材
+- **WHEN** 用户在模型尚未加载完成时切换到另一项素材
+- **THEN** 取消旧模型的流式读取,当前模型的加载状态独立更新,旧请求的进度不得覆盖新模型的完成状态
+
 ### Requirement: 内置多格式三维预览
 
 应用 SHALL 为 GLB、glTF、FBX、OBJ、STL、PLY、3DS、DAE、USDZ、3MF、AMF、VRML/VRM 和 PMD/PMX 提供真实三维预览。预览 SHALL 复用现有转台、线框、视角预设、曝光和资源释放行为。
@@ -218,15 +222,15 @@ FBX 材质 SHALL 将 `DiffuseColor`、`NormalMap`、`EmissiveColor`、`Transpare
 - **THEN** 系统不得把它误判为缺贴图 clay
 
 ### Requirement: Blender 视口照明基线
-三维预览 SHALL 使用 `AgXToneMapping`,Blender 曝光 `0.0` 对应 Three.js `toneMappingExposure=1.0`。实体模式 SHALL 使用 AmbientLight、主方向光和补方向光组成的 clay 基线灯。渲染模型模式 SHALL 叠加 HDR 环境光照,同时保留同一组基线灯,确保 HDR 强度为 `0` 时模型仍可见。默认背景 SHALL 为深灰主题背景与真实三维地面网格,不得直接显示 HDR 全景背景。
+三维预览 SHALL 使用 `AgXToneMapping`,Blender 曝光 `0.0` 对应 Three.js `toneMappingExposure=1.0`。实体模式 SHALL 使用 AmbientLight、主方向光和补方向光组成的 clay 基线灯，并默认启用轮廓和高光光照。实体模式和渲染模型模式 SHALL 禁用导入模型携带的灯光，以匹配 Blender 材质预览不使用场景灯的行为。默认背景 SHALL 为深灰主题背景与真实三维地面网格,不得直接显示 HDR 全景背景。
 
 #### Scenario: 默认不叠加额外灯光
 - **WHEN** 用户打开任意三维素材
-- **THEN** 实体模式启用 AmbientLight、主方向光和补方向光,渲染模型模式保留这三盏灯并叠加 HDR
+- **THEN** 实体模式启用 AmbientLight、主方向光和补方向光、轮廓和高光光照,渲染模型模式只由 HDR 环境照明,两种模式的导入模型灯光都保持关闭
 
 #### Scenario: HDR 强度归零仍可见
 - **WHEN** 用户在渲染模型模式把 HDR 强度调到 `0`
-- **THEN** 模型仍由基线灯照亮,不得显示为黑色剪影
+- **THEN** HDR 环境照明归零,模型只保留材质自身发光效果
 
 #### Scenario: 高光保留细节
 - **WHEN** 用户切换实体模式或渲染模型模式

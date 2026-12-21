@@ -55,10 +55,11 @@ const COPIED_PROPS = [
   'polygonOffsetUnits'
 ] as const
 
-/** 渲染模式不保留源文件的透明混合，避免 FBX alphaMap 让模型出现半透明。 */
+/** FBX 的透明标记经常误报，保留已有 alphaTest 镂空并关闭半透明混合，双面均可预览。 */
 export function normalizeTransparency(material: THREE.Material): void {
   material.transparent = false
   material.opacity = 1
+  material.side = THREE.DoubleSide
   material.depthWrite = true
   material.needsUpdate = true
 }
@@ -129,7 +130,11 @@ export function metalnessFromReflection(reflection: unknown): number {
   return Math.min(1, Math.max(0, reflection))
 }
 
-function applyFbxTextures(material: THREE.MeshStandardMaterial, textures: FbxMaterialTextures): void {
+function applyFbxTextures(
+  material: THREE.MeshStandardMaterial,
+  textures: FbxMaterialTextures,
+  ownedTextures?: Set<THREE.Texture>
+): void {
   const slots: Array<[keyof FbxMaterialTextures, keyof THREE.MeshStandardMaterial]> = [
     ['DiffuseColor', 'map'],
     ['NormalMap', 'normalMap'],
@@ -144,7 +149,14 @@ function applyFbxTextures(material: THREE.MeshStandardMaterial, textures: FbxMat
   for (const [source, target] of slots) {
     const texture = textures[source]
     if (!texture) continue
-    ;(material as unknown as Record<string, unknown>)[target] = texture
+    const colorSpace = source === 'DiffuseColor' || source === 'EmissiveColor'
+      ? THREE.SRGBColorSpace
+      : THREE.NoColorSpace
+    // 同一个 FBX 纹理可能还被其他颜色或数据槽引用，克隆仅共享图像和采样参数。
+    const mapped = texture.colorSpace === colorSpace ? texture : texture.clone()
+    if (mapped !== texture) ownedTextures?.add(mapped)
+    mapped.colorSpace = colorSpace
+    ;(material as unknown as Record<string, unknown>)[target] = mapped
     changed = true
   }
   if (textures.TransparencyFactor || textures.TransparentColor) material.transparent = true
@@ -155,11 +167,12 @@ function applyFbxTextures(material: THREE.MeshStandardMaterial, textures: FbxMat
 export function toStandardMaterial(
   material: THREE.Material,
   fbxTextures?: FbxMaterialTextures,
-  fbxScalars?: FbxMaterialScalars
+  fbxScalars?: FbxMaterialScalars,
+  ownedTextures?: Set<THREE.Texture>
 ): THREE.MeshStandardMaterial {
   if ((material as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
     const standard = material as THREE.MeshStandardMaterial
-    if (fbxTextures) applyFbxTextures(standard, fbxTextures)
+    if (fbxTextures) applyFbxTextures(standard, fbxTextures, ownedTextures)
     return standard
   }
   const src = material as unknown as Record<string, unknown>
@@ -171,7 +184,7 @@ export function toStandardMaterial(
   if (color?.isColor) std.color.copy(color)
   const emissive = src.emissive as THREE.Color | undefined
   if (emissive?.isColor) std.emissive.copy(emissive)
-  if (fbxTextures) applyFbxTextures(std, fbxTextures)
+  if (fbxTextures) applyFbxTextures(std, fbxTextures, ownedTextures)
   const shininess = src.shininess as number | undefined
   std.roughness = std.roughnessMap
     ? 1

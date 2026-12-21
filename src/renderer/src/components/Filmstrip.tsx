@@ -56,7 +56,6 @@ export function Filmstrip(): React.JSX.Element | null {
   const railRef = useRef<HTMLDivElement>(null)
   const [scrollLeft, setScrollLeft] = useState(0)
   const [viewport, setViewport] = useState(0)
-  const [scrollWidth, setScrollWidth] = useState(0)
   /* 实测格宽与间距:CSS 里的 .pv-reel 宽度会被窄屏容器查询改掉,
      常量只是兜底。滚动定位必须用实测值,否则每格累积偏差,
      当前素材就永远不在中间。 */
@@ -74,10 +73,15 @@ export function Filmstrip(): React.JSX.Element | null {
   )
   const idx = visible.findIndex((a) => a.id === lightboxId)
   const windowed = visible.length > REEL_WINDOW_THRESHOLD
+  const contentWidth = Math.max(0, visible.length * metrics.pitch - metrics.gap)
+  const hasOverflow = viewport > 0 && contentWidth > viewport
+  const fits = viewport > 0 && !hasOverflow
   /* 首尾格也要能滚到正中间:两端各留出「半个视口减半个格子」的空白。
-     末格还多一条 margin-right,所以尾部按 gap 修正,否则会偏右半个间距。 */
-  const centerStart = Math.max(0, (viewport - metrics.itemW) / 2)
-  const centerEnd = Math.max(0, (viewport - metrics.itemW - metrics.gap * 2) / 2)
+     末格还多一条 margin-right,所以尾部按 gap 修正,否则会偏右半个间距。
+     只有真实溢出才需要这些占位,一行放得下时由 flex 将整排居中。 */
+  const centerStart = hasOverflow ? Math.max(0, Math.round((viewport - metrics.itemW) / 2)) : 0
+  const centerEnd = hasOverflow ? Math.max(0, Math.round((viewport - metrics.itemW - metrics.gap * 2) / 2)) : 0
+  const scrollWidth = hasOverflow ? centerStart + visible.length * metrics.pitch + centerEnd : viewport
 
   /* 视口宽度:窗口缩放后窗口区间要跟着重算,否则右端会露出空白 */
   useLayoutEffect(() => {
@@ -85,11 +89,10 @@ export function Filmstrip(): React.JSX.Element | null {
     if (!el) return
     const measure = (): void => {
       setViewport(el.clientWidth)
-      setScrollWidth(el.scrollWidth)
       const reel = el.querySelector<HTMLElement>('.pv-reel')
       if (!reel) return
-      const itemW = reel.getBoundingClientRect().width
-      const gap = parseFloat(getComputedStyle(reel).marginRight) || 0
+      const itemW = reel.offsetWidth
+      const gap = visible.length === 1 ? REEL_GAP : parseFloat(getComputedStyle(reel).marginRight) || 0
       setMetrics((m) => (m.pitch === itemW + gap && m.itemW === itemW ? m : { pitch: itemW + gap, itemW, gap }))
     }
     const ro = new ResizeObserver(measure)
@@ -112,34 +115,32 @@ export function Filmstrip(): React.JSX.Element | null {
     if (idx < 0) return
     const el = trackRef.current
     if (!el) return
-    const target = scrollLeftForIndex(
-      idx,
-      el.clientWidth,
-      visible.length,
-      metrics.pitch,
-      metrics.itemW,
-      centerStart,
-      centerEnd
-    )
+    if (!hasOverflow) {
+      el.scrollLeft = 0
+      setScrollLeft(0)
+      return
+    }
+    const target = scrollLeftForIndex(idx, viewport, visible.length, metrics.pitch, metrics.itemW, centerStart, centerEnd)
     // 目标已在视野内就不动:连续翻片时画面不该来回跳
     if (Math.abs(target - el.scrollLeft) < 1) return
     el.scrollTo({
       left: target,
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
     })
-  }, [idx, windowed, visible.length, metrics.pitch, metrics.itemW, centerStart, centerEnd])
+  }, [idx, hasOverflow, viewport, visible.length, metrics.pitch, metrics.itemW, centerStart, centerEnd])
 
   useEffect(() => {
     const el = trackRef.current
     if (!el) return
     const onWheel = (e: WheelEvent): void => {
+      if (!hasOverflow) return
       if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
       e.preventDefault()
       el.scrollLeft += e.deltaY
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [lightboxId])
+  }, [lightboxId, hasOverflow])
 
   if (!lightboxId || visible.length === 0) return null
 
@@ -163,21 +164,23 @@ export function Filmstrip(): React.JSX.Element | null {
         <span className="pv-strip-pos">{idx + 1} / {visible.length}</span>
       </button>
       <div className="pv-striprail" ref={railRef}>
-        <StripSlider
-          rail={railRef}
-          scrollLeft={scrollLeft}
-          viewport={viewport}
-          scrollWidth={scrollWidth}
-          onSeek={(value) => {
-            const el = trackRef.current
-            if (!el) return
-            el.scrollLeft = value
-            setScrollLeft(el.scrollLeft)
-          }}
-        />
+        {hasOverflow ? (
+          <StripSlider
+            rail={railRef}
+            scrollLeft={scrollLeft}
+            viewport={viewport}
+            scrollWidth={scrollWidth}
+            onSeek={(value) => {
+              const el = trackRef.current
+              if (!el) return
+              el.scrollLeft = value
+              setScrollLeft(el.scrollLeft)
+            }}
+          />
+        ) : null}
         <div
           id="pv-strip-track"
-          className={`pv-striptrack${dragging ? ' dragging' : ''}`}
+          className={`pv-striptrack${fits ? ' fits' : ''}${dragging ? ' dragging' : ''}`}
           style={{ paddingLeft: 0, paddingRight: 0 }}
           ref={trackRef}
           role="listbox"
@@ -223,7 +226,7 @@ export function Filmstrip(): React.JSX.Element | null {
             requestAnimationFrame(focusWhenMounted)
           }}
           onPointerDown={(e) => {
-            if (e.button !== 0) return
+            if (!hasOverflow || e.button !== 0) return
             dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startLeft: e.currentTarget.scrollLeft, moved: false }
             setDragging(true)
           }}

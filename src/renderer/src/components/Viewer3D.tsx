@@ -8,6 +8,10 @@ import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js'
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { modelBaseUrl, objMaterialUrls } from '../data/model-url'
 import { modelBounds } from '../data/model-bounds'
 import { hdrPreset, type HdrId, type HdrSettings } from '../data/hdr-presets'
@@ -16,6 +20,7 @@ import {
   MODEL_TONE_MAPPING,
   MODEL_TONE_MAPPING_EXPOSURE,
   MODEL_TONE_MAPPING_NAME,
+  MODEL_HDR_INTENSITY_SCALE,
   MODEL_VIEW_GRID_DIVISIONS,
   MODEL_VIEW_GRID_SPAN
 } from '../data/model-renderer'
@@ -77,6 +82,9 @@ declare global {
       missingMaps?: number
       metalnessMaps?: number
       roughnessMaps?: number
+      modelLights?: Array<[string, boolean]>
+      outline?: boolean
+      specular?: boolean
       middlePan?: boolean
       toneMapping?: string
       toneMappingExposure?: number
@@ -147,6 +155,20 @@ const ENV_BACKGROUND_FRAGMENT = `
     gl_FragColor = vec4(color, opacity);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+  }
+`
+
+const SOLID_OUTPUT_FRAGMENT = `
+  uniform sampler2D tDiffuse;
+  varying vec2 vNdc;
+
+  void main() {
+    vec4 pixel = texture2D(tDiffuse, vNdc * 0.5 + 0.5);
+    float alpha = clamp(pixel.a, 0.0, 1.0);
+    gl_FragColor = vec4(pixel.rgb / max(alpha, 0.00001), alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    gl_FragColor.rgb *= alpha;
   }
 `
 
@@ -322,6 +344,8 @@ export function Viewer3D({
     window.__threeStats.toneMapping = MODEL_TONE_MAPPING_NAME
     window.__threeStats.toneMappingExposure = MODEL_TONE_MAPPING_EXPOSURE
     window.__threeStats.lights = 0
+    window.__threeStats.outline = false
+    window.__threeStats.specular = false
 
     let renderer: THREE.WebGLRenderer
     try {
@@ -376,6 +400,33 @@ export function Viewer3D({
     background.renderOrder = -1000
     background.visible = false
     backgroundScene.add(background)
+    const composer = new EffectComposer(renderer)
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const samples = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) as Int32Array | null
+    const solidSamples = Math.min(4, samples?.[0] ?? 0)
+    composer.renderTarget1.samples = solidSamples
+    composer.renderTarget2.samples = solidSamples
+    const scenePass = new RenderPass(scene, camera)
+    const outlinePass = new OutlinePass(new THREE.Vector2(1, 1), scene, camera)
+    outlinePass.visibleEdgeColor.set(0x4c5562)
+    outlinePass.hiddenEdgeColor.set(0x303741)
+    outlinePass.edgeStrength = 0.9
+    outlinePass.edgeThickness = 0.7
+    outlinePass.edgeGlow = 0
+    outlinePass.enabled = false
+    // 透明画布的离屏颜色已预乘 alpha，先还原颜色再执行 AgX 和 sRGB 转换。
+    const outputPass = new ShaderPass(new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: ENV_BACKGROUND_VERTEX,
+      fragmentShader: SOLID_OUTPUT_FRAGMENT,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending
+    }))
+    outputPass.needsSwap = false
+    composer.addPass(scenePass)
+    composer.addPass(outlinePass)
+    composer.addPass(outputPass)
 
     const pmrem = new THREE.PMREMGenerator(renderer)
     const roomEnvironment = new RoomEnvironment()
@@ -385,25 +436,34 @@ export function Viewer3D({
     let hdrTexture: THREE.Texture | null = null
     let envToken = 0
     let currentHdr: HdrId | null = null
+    let pendingHdr: HdrId | null = null
     let currentShade = shade
 
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.28)
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.25)
+    /* Blender 的实体预览使用固定 studio 灯，渲染模式只交给 HDR 提供光照。 */
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.35)
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.4)
     keyLight.position.set(3, 5, 4)
-    const fillLight = new THREE.DirectionalLight(0xffffff, 0.45)
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.9)
     fillLight.position.set(-4, 2, -3)
-    scene.add(ambientLight, keyLight, fillLight)
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.5)
+    rimLight.position.set(-2, 4, 5)
+    const studioLights = [ambientLight, keyLight, fillLight, rimLight]
+    scene.add(...studioLights)
 
     const applyLighting = (): void => {
-      scene.environment = currentShade === 'solid'
-        ? null
-        : (hdrRT?.texture ?? studioRT.texture)
-      scene.environmentIntensity = hdrSettingsRef.current.strength
-      window.__threeStats!.lights = 3
+      const renderMode = currentShade === 'render'
+      scene.environment = renderMode ? (hdrRT?.texture ?? studioRT.texture) : null
+      scene.environmentIntensity = renderMode
+        ? hdrSettingsRef.current.strength * MODEL_HDR_INTENSITY_SCALE
+        : 0
+      for (const light of studioLights) light.visible = !renderMode
+      window.__threeStats!.lights = renderMode ? 0 : studioLights.length
     }
     const applyHdrSettings = (settings: HdrSettings): void => {
       scene.environmentRotation.set(0, -THREE.MathUtils.degToRad(settings.rotation), 0)
-      scene.environmentIntensity = settings.strength
+      scene.environmentIntensity = currentShade === 'render'
+        ? settings.strength * MODEL_HDR_INTENSITY_SCALE
+        : 0
       backgroundMaterial.uniforms.rotation.value = -settings.rotation / 360
       backgroundMaterial.uniforms.opacity.value = settings.opacity
       backgroundMaterial.uniforms.blur.value = settings.blur
@@ -415,8 +475,14 @@ export function Viewer3D({
       window.__threeStats!.background = showBackground ? (currentHdr ?? 'loading') : 'theme'
     }
     const applyHdr = (id: HdrId): void => {
-      if (currentHdr === id) return
+      if (pendingHdr === id) return
       const token = ++envToken
+      pendingHdr = null
+      if (currentHdr === id) {
+        window.__threeStats!.env = id
+        return
+      }
+      pendingHdr = id
       const preset = hdrPreset(id)
       new EXRLoader().load(
         preset.url,
@@ -432,6 +498,7 @@ export function Viewer3D({
             rt = pmrem.fromEquirectangular(tex)
           } catch {
             tex.dispose()
+            pendingHdr = null
             window.__threeStats!.env = 'fallback'
             return
           }
@@ -448,6 +515,7 @@ export function Viewer3D({
           hdrTexture?.dispose()
           hdrTexture = tex
           currentHdr = id
+          pendingHdr = null
           backgroundMaterial.uniforms.envMap.value = tex
           if (currentShade === 'render') scene.environment = rt.texture
           applyHdrSettings(hdrSettingsRef.current)
@@ -456,7 +524,9 @@ export function Viewer3D({
         },
         undefined,
         () => {
-          if (token === envToken) window.__threeStats!.env = 'fallback'
+          if (disposed || token !== envToken) return
+          pendingHdr = null
+          window.__threeStats!.env = 'fallback'
         }
       )
     }
@@ -521,7 +591,8 @@ export function Viewer3D({
     const solidMaterial = new THREE.MeshStandardMaterial({
       color: 0x7b8491,
       roughness: 0.8,
-      metalness: 0.02
+      metalness: 0,
+      side: THREE.DoubleSide
     })
     const originalMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
     const rememberMaterials = (model: THREE.Object3D): void => {
@@ -532,7 +603,15 @@ export function Viewer3D({
     }
     const applyShade = (mode: ModelShade): void => {
       currentShade = mode
+      outlinePass.enabled = mode === 'solid'
+      window.__threeStats!.outline = outlinePass.enabled
+      window.__threeStats!.specular = mode === 'solid'
       group.traverse((o) => {
+        const light = o as THREE.Light
+        if (light.isLight) {
+          light.visible = false
+          return
+        }
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh) return
         mesh.material = mode === 'solid'
@@ -542,6 +621,12 @@ export function Viewer3D({
       applyLighting()
       applyHdrSettings(hdrSettingsRef.current)
       window.__threeStats!.shade = mode
+      const lights: Array<[string, boolean]> = []
+      group.traverse((object) => {
+        const light = object as THREE.Light
+        if (light.isLight) lights.push([light.name, light.visible])
+      })
+      window.__threeStats!.modelLights = lights
     }
 
     apiRef.current = {
@@ -555,6 +640,7 @@ export function Viewer3D({
       const w = host.clientWidth || 1
       const h = host.clientHeight || 1
       renderer.setSize(w, h, false)
+      composer.setSize(w, h)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
     }
@@ -567,19 +653,25 @@ export function Viewer3D({
     draco.setDecoderPath('/gltf/draco/')
     const loader = new GLTFLoader()
     loader.setDRACOLoader(draco)
+    const loadController = new AbortController()
+    let loadTimer: ReturnType<typeof setTimeout> | null = null
+    const failLoad = (): void => {
+      if (disposed || loadController.signal.aborted) return
+      loadController.abort()
+      if (loadTimer) clearTimeout(loadTimer)
+      onProgressRef.current?.(100)
+      setFailed(true)
+      onError?.()
+    }
 
     async function fetchWithProgress(u: string): Promise<ArrayBuffer> {
-      const res = await fetch(u)
+      const res = await fetch(u, { signal: loadController.signal })
+      loadController.signal.throwIfAborted()
       if (!res.ok) throw new Error(`media ${res.status}`)
       const total = Number(res.headers.get('content-length')) || 0
       if (total > LOAD_TIMEOUT_LARGE_BYTES && loadTimer) {
         clearTimeout(loadTimer)
-        loadTimer = setTimeout(() => {
-          if (disposed) return
-          onProgressRef.current?.(100)
-          setFailed(true)
-          onError?.()
-        }, LOAD_TIMEOUT_LARGE_MS)
+        loadTimer = setTimeout(failLoad, LOAD_TIMEOUT_LARGE_MS)
       }
       if (total > 512 * 1024 * 1024) throw new Error('model exceeds 512 MB limit')
       if (!res.body) return res.arrayBuffer()
@@ -589,6 +681,7 @@ export function Viewer3D({
       let lastPct = -1
       for (;;) {
         const { done, value } = await reader.read()
+        loadController.signal.throwIfAborted()
         if (done) break
         chunks.push(value)
         loaded += value.length
@@ -613,18 +706,19 @@ export function Viewer3D({
       return buf.buffer
     }
 
-    let loadTimer: ReturnType<typeof setTimeout> | null = null
     let fbxMaterials: Map<string, FbxMaterialData> | undefined
     const fbxTextures = new Map<number, THREE.Texture>()
+    const fbxMappedTextures = new Set<THREE.Texture>()
+    onProgressRef.current?.(0)
     fetchWithProgress(url)
       .then(async (buf) => {
-        if (disposed) return
+        if (loadController.signal.aborted) return
         onProgressRef.current?.(null) // null = 解析阶段(旋转指示)
         const baseUrl = modelBaseUrl(url)
         if (format === 'OBJ') {
           const text = decodeModelText(buf)
           const materials = await loadObjMaterials(text, baseUrl)
-          if (disposed) return
+          if (loadController.signal.aborted) return
           const obj = new OBJLoader()
           if (materials) obj.setMaterials(materials)
           const model = obj.parse(text)
@@ -663,9 +757,9 @@ export function Viewer3D({
       })
       .then((model) => {
         if (loadTimer) clearTimeout(loadTimer)
-        if (disposed) return
+        if (loadController.signal.aborted) return
         if (!model) throw new Error('empty model')
-        onProgressRef.current?.(100)
+        // 字节已读完,模型进入材质和场景解析阶段。
         group.add(model)
         const box = modelBounds(model)
         const dimensions = box.getSize(new THREE.Vector3())
@@ -706,7 +800,7 @@ export function Viewer3D({
           const fbxMaps = fbxData
             ? resolveFbxMaterialTextures(fbxData.textures, fbxTextures)
             : undefined
-          const std = toStandardMaterial(src, fbxMaps, fbxData?.scalars)
+          const std = toStandardMaterial(src, fbxMaps, fbxData?.scalars, fbxMappedTextures)
           if (std !== src) src.dispose()
           normalizeTransparency(std)
           normalizeEmissive(std)
@@ -721,6 +815,7 @@ export function Viewer3D({
           else if (mesh.material) mesh.material = convert(mesh.material)
         })
         rememberMaterials(model)
+        outlinePass.selectedObjects = [model]
         const materials = new Set<THREE.Material>()
         let transparent = 0
         let missingMaps = 0
@@ -745,21 +840,12 @@ export function Viewer3D({
         window.__threeStats!.metalnessMaps = metalnessMaps
         window.__threeStats!.roughnessMaps = roughnessMaps
         applyShade(currentShade)
+        // 场景与材质准备完毕后才通知灯箱和缩略图生成器。
+        onProgressRef.current?.(100)
         onLoaded?.()
       })
-      .catch(() => {
-        if (loadTimer) clearTimeout(loadTimer)
-        if (disposed) return
-        onProgressRef.current?.(100)
-        setFailed(true)
-        onError?.()
-      })
-    loadTimer = setTimeout(() => {
-      if (disposed) return
-      onProgressRef.current?.(100)
-      setFailed(true)
-      onError?.()
-    }, LOAD_TIMEOUT_MS)
+      .catch(failLoad)
+    loadTimer = setTimeout(failLoad, LOAD_TIMEOUT_MS)
 
     let raf = 0
     const loop = (): void => {
@@ -767,9 +853,13 @@ export function Viewer3D({
       controls.update()
       backgroundMaterial.uniforms.inverseProjection.value = camera.projectionMatrixInverse
       backgroundMaterial.uniforms.cameraWorld.value = camera.matrixWorld
-      renderer.clear(true, true, true)
-      if (background.visible) renderer.render(backgroundScene, camera)
-      renderer.render(scene, camera)
+      if (currentShade === 'solid') {
+        composer.render()
+      } else {
+        renderer.clear(true, true, true)
+        if (background.visible) renderer.render(backgroundScene, camera)
+        renderer.render(scene, camera)
+      }
       if (import.meta.env.DEV) {
         window.__threeStats!.camera = camera.position.toArray() as [number, number, number]
         window.__threeStats!.target = controls.target.toArray() as [number, number, number]
@@ -779,6 +869,7 @@ export function Viewer3D({
 
     return () => {
       disposed = true
+      loadController.abort()
       if (loadTimer) clearTimeout(loadTimer)
       cancelAnimationFrame(raf)
       ro.disconnect()
@@ -789,19 +880,28 @@ export function Viewer3D({
       backgroundMaterial.uniforms.envMap.value = null
       backgroundGeometry.dispose()
       backgroundMaterial.dispose()
+      outlinePass.dispose()
+      outputPass.dispose()
+      composer.dispose()
       studioRT.dispose()
       hdrRT?.dispose()
       hdrTexture?.dispose()
       pmrem.dispose()
       draco.dispose()
       const seenMaterials = new Set<THREE.Material>()
+      const seenTextures = new Set<THREE.Texture>()
+      const disposeTexture = (texture: THREE.Texture): void => {
+        if (seenTextures.has(texture)) return
+        seenTextures.add(texture)
+        texture.dispose()
+      }
       const disposeMaterial = (m: THREE.Material): void => {
         if (seenMaterials.has(m)) return
         seenMaterials.add(m)
         const record = m as unknown as Record<string, unknown>
         for (const slot of MATERIAL_TEXTURE_SLOTS) {
           const tex = record[slot] as { isTexture?: boolean; dispose?: () => void } | null | undefined
-          if (tex && tex.isTexture === true) tex.dispose?.()
+          if (tex && tex.isTexture === true) disposeTexture(tex as THREE.Texture)
         }
         m.dispose()
       }
@@ -814,6 +914,8 @@ export function Viewer3D({
       for (const mats of originalMaterials.values()) {
         for (const m of Array.isArray(mats) ? mats : [mats]) disposeMaterial(m)
       }
+      for (const tex of fbxTextures.values()) disposeTexture(tex)
+      for (const tex of fbxMappedTextures) disposeTexture(tex)
       disposeMaterial(solidMaterial)
       renderer.dispose()
       renderer.forceContextLoss?.()

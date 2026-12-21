@@ -92,27 +92,21 @@ export function ModelEnvironmentPanel({
 
   return (
     <div className="env-controls" ref={rootRef}>
-      <div className="env-controls-collapsed">
-        <button
-          type="button"
-          className="hdr-ball"
+      <button
+        type="button"
+        className="hdr-ball"
+        title={`HDR 环境：${hdrPreset(hdr).label}`}
+        aria-label={`HDR 环境：${hdrPreset(hdr).label}，${open ? '收起环境面板' : '展开环境面板'}`}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span
+          className="hdr-ball-thumb"
           style={{ backgroundImage: `url(${hdrPreset(hdr).thumbUrl})` }}
-          title={`HDR 环境：${hdrPreset(hdr).label}`}
-          aria-label={`HDR 环境：${hdrPreset(hdr).label}，点击打开环境面板`}
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
+          aria-hidden="true"
         />
-        <button
-          type="button"
-          className="hdr-ball-arrow"
-          title={open ? '收起环境面板' : '展开环境面板'}
-          aria-label={open ? '收起环境面板' : '展开环境面板'}
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-        >
-          <Icon name={open ? 'chev-u' : 'chev-d'} />
-        </button>
-      </div>
+        <Icon name={open ? 'chev-u' : 'chev-d'} />
+      </button>
 
       {open && (
         <section className="blender-env-panel" role="dialog" aria-label="Blender 环境设置">
@@ -152,7 +146,7 @@ export function ModelEnvironmentPanel({
             label="强度"
             value={strength}
             min={0}
-            max={10}
+            max={2}
             step={0.01}
             display={strength.toFixed(3)}
             onChange={onStrength}

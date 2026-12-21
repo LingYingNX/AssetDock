@@ -7,7 +7,7 @@ import { Cube3D } from './Cube3D'
 import { LazyViewer3D } from './LazyViewer3D'
 import { ModelEnvironmentPanel } from './ModelEnvironmentPanel'
 import { LazyEnvMapViewer } from './LazyEnvMapViewer'
-import type { ModelShade, Viewer3DFormat } from './Viewer3D'
+import type { ModelShade, Viewer3DFormat, Viewer3DProps } from './Viewer3D'
 import { CssEditor } from './CssEditor'
 import { VideoControls, useVideoPlayback, type VideoPlayback } from './VideoControls'
 import { Filmstrip } from './Filmstrip'
@@ -26,6 +26,42 @@ function MediaFallback({ label = '文件加载失败或已缺失' }: { label?: s
       <Icon name="image" />
       <span>{label}</span>
     </div>
+  )
+}
+
+function ModelMeta({
+  name,
+  format,
+  detail,
+  icon
+}: {
+  name: string
+  format: string
+  detail: string
+  icon: string
+}): React.JSX.Element {
+  return (
+    <div className="pv-model-meta" aria-label={name + ' · ' + format}>
+      <span className="pv-model-meta-icon"><Icon name={icon} /></span>
+      <strong title={name}>{name}</strong>
+      <span className="pv-model-meta-type">{format}</span>
+      {detail !== format ? <span className="pv-model-meta-detail">{detail}</span> : null}
+    </div>
+  )
+}
+
+function ModelPreview(props: Pick<Viewer3DProps, 'url' | 'format' | 'shade' | 'hdr' | 'hdrSettings'>): React.JSX.Element {
+  const [progress, setProgress] = useState<number | null>()
+  const loading = progress === null || (progress !== undefined && progress < 100)
+  return (
+    <>
+      <LazyViewer3D {...props} onProgress={setProgress} />
+      {loading && (
+        <div className="pv-loading" role="progressbar" aria-label="加载模型" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined}>
+          {progress === null ? '解析模型…' : '加载中 ' + Math.round(progress ?? 0) + '%'}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -288,8 +324,6 @@ export function Lightbox(): React.JSX.Element | null {
   )
 
   const [envExposure, setEnvExposure] = useState(1)
-  const [loadPct, setLoadPct] = useState<number | null | undefined>(undefined)
-  const [realFailed, setRealFailed] = useState(false)
   const [prepareNonce, setPrepareNonce] = useState(0)
   const forcePrepare = useRef(false)
   const [videoEpoch] = useState(() => ++videoSessionSeq)
@@ -447,11 +481,6 @@ export function Lightbox(): React.JSX.Element | null {
   useEffect(() => {
     if (lightboxId) setLastFull(useUI.getState().lightboxFullscreen)
   }, [lightboxId, fullscreen])
-
-  useEffect(() => {
-    setLoadPct(undefined)
-    setRealFailed(false)
-  }, [lightboxId])
 
   /* 全屏 FLIP。position 不可过渡,所以整值切换必须靠反向补偿补出连续感:
      切换前(点击那一刻)先存旧矩形,布局落地后量新矩形,把元素按差值平移缩放回旧位置,
@@ -631,32 +660,15 @@ export function Lightbox(): React.JSX.Element | null {
           >
             {realModel ? (
               <div className="pv3d">
-                <div className="pv-model-meta">
-                  <strong title={a.name}>{a.name}</strong>
-                  <span>·</span>
-                  <span>{assetMeta}</span>
-                </div>
-                <LazyViewer3D
+                <ModelMeta name={a.name} format={a.format} detail={assetMeta} icon="cube" />
+                <ModelPreview
+                  key={a.id + ':' + viewerUrl}
                   url={viewerUrl}
                   format={viewerFormat}
                   shade={modelShade}
                   hdr={modelHdr}
                   hdrSettings={hdrSettings}
-                  onProgress={setLoadPct}
-                  onLoaded={() => {
-                    setRealFailed(false)
-                    setLoadPct(100)
-                  }}
-                  onError={() => {
-                    setRealFailed(true)
-                    setLoadPct(100)
-                  }}
                 />
-                {!realFailed && loadPct != null && loadPct < 100 && (
-                  <div className="pv-loading">
-                    {loadPct === null ? '解析模型…' : `加载中 ${Math.round(loadPct)}%`}
-                  </div>
-                )}
                 <div className="pv-model-tools">
                   <ModelEnvironmentPanel
                     resetKey={lightboxId}
@@ -675,25 +687,25 @@ export function Lightbox(): React.JSX.Element | null {
                 <div className="v3-bar">
                   <button
                     className={`v3-chip${modelShade === 'solid' ? ' on' : ''}`}
+                    aria-pressed={modelShade === 'solid'}
                     onClick={() => setModelShade('solid')}
                   >
+                    <Icon name="cube" />
                     实体模式
                   </button>
                   <button
                     className={`v3-chip${modelShade === 'render' ? ' on' : ''}`}
+                    aria-pressed={modelShade === 'render'}
                     onClick={() => setModelShade('render')}
                   >
+                    <Icon name="spark" />
                     渲染模型
                   </button>
                 </div>
               </div>
             ) : isModel ? (
               <div className="pv3d">
-                <div className="pv-model-meta">
-                  <strong title={a.name}>{a.name}</strong>
-                  <span>·</span>
-                  <span>{assetMeta}</span>
-                </div>
+                <ModelMeta name={a.name} format={a.format} detail={assetMeta} icon="cube" />
                 <div className="c3d-wrap">
                   <Cube3D cs="186px" />
                 </div>
@@ -720,11 +732,7 @@ export function Lightbox(): React.JSX.Element | null {
               </div>
             ) : isEnvMap ? (
               <div className="pv3d">
-                <div className="pv-model-meta">
-                  <strong title={a.name}>{a.name}</strong>
-                  <span>·</span>
-                  <span>{assetMeta}</span>
-                </div>
+                <ModelMeta name={a.name} format={a.format} detail={assetMeta} icon="image" />
                 <LazyEnvMapViewer
                   url={a.originalUrl ?? ''}
                   format={a.format as 'HDR' | 'EXR'}

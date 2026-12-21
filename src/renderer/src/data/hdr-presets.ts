@@ -56,7 +56,7 @@ function parseRange(value: unknown, fallback: number, min: number, max: number):
 export function parseHdrSettings(value: Record<string, unknown>): HdrSettings {
   return {
     rotation: parseRange(value.modelHdrRotation, DEFAULT_HDR_SETTINGS.rotation, 0, 360),
-    strength: parseRange(value.modelHdrStrength, DEFAULT_HDR_SETTINGS.strength, 0, 10),
+    strength: parseRange(value.modelHdrStrength, DEFAULT_HDR_SETTINGS.strength, 0, 2),
     opacity: parseRange(value.modelHdrOpacity, DEFAULT_HDR_SETTINGS.opacity, 0, 1),
     blur: parseRange(value.modelHdrBlur, DEFAULT_HDR_SETTINGS.blur, 0, 1)
   }

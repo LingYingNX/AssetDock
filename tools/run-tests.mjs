@@ -4,7 +4,11 @@ import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const vitest = join(root, 'node_modules', 'vitest', 'vitest.mjs')
+const vitestCandidates = [
+  join(root, 'node_modules', 'vitest', 'vitest.mjs'),
+  join(root, '..', 'node_modules', 'vitest', 'vitest.mjs')
+]
+const vitest = vitestCandidates.find((candidate) => existsSync(candidate)) ?? vitestCandidates[0]
 const testsDir = join(root, 'tests')
 const requested = process.argv.slice(2).map((file) => resolve(root, file))
 const files = requested.length > 0

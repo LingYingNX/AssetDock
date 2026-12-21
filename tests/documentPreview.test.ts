@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import JSZip from 'jszip'
@@ -16,6 +17,8 @@ import {
 } from '../src/main/services/documentPreview'
 
 const roots: string[] = []
+const require = createRequire(import.meta.url)
+const PPTX_FIXTURE = join(dirname(require.resolve('pptx2json')), 'fixtures', 'test.pptx')
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -313,7 +316,7 @@ describe('document preview', () => {
   it('parses the real PPTX fixture into positioned slides', async () => {
     const root = await tempRoot()
     const file = join(root, 'deck.pptx')
-    await writeFile(file, await readFile(join(process.cwd(), 'node_modules', 'pptx2json', 'fixtures', 'test.pptx')))
+    await writeFile(file, await readFile(PPTX_FIXTURE))
     const fp = await writeAndFingerprint(file)
     const preview = await ensureDocumentPreview(root, file, fp, 'PPTX', { relPath: 'deck.pptx', mtimeMs: 1, sizeBytes: 1 })
     expect(preview.failure).toBeUndefined()

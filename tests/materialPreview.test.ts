@@ -16,6 +16,7 @@ describe('material preview', () => {
     normalizeTransparency(opaque)
     expect(opaque.transparent).toBe(false)
     expect(opaque.opacity).toBe(1)
+    expect(opaque.side).toBe(THREE.DoubleSide)
     expect(opaque.depthWrite).toBe(true)
 
     const cutout = new THREE.MeshStandardMaterial({ transparent: true, opacity: 1, alphaTest: 0.5 })
@@ -27,6 +28,7 @@ describe('material preview', () => {
     normalizeTransparency(alphaMap)
     expect(alphaMap.transparent).toBe(false)
     expect(alphaMap.opacity).toBe(1)
+    expect(alphaMap.alphaTest).toBe(0)
 
     const semi = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4 })
     normalizeTransparency(semi)
@@ -47,6 +49,7 @@ describe('material preview', () => {
 
   it('maps FBX material connections to PBR texture slots', () => {
     const diffuse = new THREE.Texture()
+    diffuse.colorSpace = THREE.SRGBColorSpace
     const metalness = new THREE.Texture()
     const roughness = new THREE.Texture()
     const alpha = new THREE.Texture()
@@ -61,6 +64,7 @@ describe('material preview', () => {
       { reflectionFactor: 0.2, shininessExponent: 25 }
     )
     expect(std.map).toBe(diffuse)
+    expect(std.map?.colorSpace).toBe(THREE.SRGBColorSpace)
     expect(std.metalnessMap).toBe(metalness)
     expect(std.roughnessMap).toBe(roughness)
     expect(std.alphaMap).toBe(alpha)
@@ -69,6 +73,32 @@ describe('material preview', () => {
     expect(std.opacity).toBe(1)
     expect(std.metalness).toBe(1)
     expect(std.roughness).toBe(1)
+  })
+
+  it('preserves the source color space of a native PBR texture', () => {
+    const map = new THREE.Texture()
+    map.colorSpace = THREE.LinearSRGBColorSpace
+    const source = new THREE.MeshStandardMaterial({ map })
+
+    expect(toStandardMaterial(source).map?.colorSpace).toBe(THREE.LinearSRGBColorSpace)
+  })
+
+  it('uses independent color spaces for shared FBX color and data maps', () => {
+    const texture = new THREE.Texture()
+    texture.colorSpace = THREE.SRGBColorSpace
+    texture.offset.set(0.2, 0.3)
+    const ownedTextures = new Set<THREE.Texture>()
+    const material = toStandardMaterial(new THREE.MeshPhongMaterial(), {
+      DiffuseColor: texture,
+      ReflectionFactor: texture
+    }, undefined, ownedTextures)
+
+    expect(material.map).toBe(texture)
+    expect(material.metalnessMap?.colorSpace).toBe(THREE.NoColorSpace)
+    expect(material.metalnessMap?.source).toBe(texture.source)
+    expect(material.metalnessMap?.offset.toArray()).toEqual([0.2, 0.3])
+    expect(material.map?.colorSpace).toBe(THREE.SRGBColorSpace)
+    expect(ownedTextures).toEqual(new Set([material.metalnessMap]))
   })
 
   it('keeps alpha-test cutouts opaque but clipped', () => {

@@ -12,6 +12,7 @@ import {
 } from '../src/renderer/src/data/hdr-presets'
 import {
   MODEL_OUTPUT_COLOR_SPACE,
+  MODEL_HDR_INTENSITY_SCALE,
   MODEL_TONE_MAPPING,
   MODEL_TONE_MAPPING_EXPOSURE,
   MODEL_TONE_MAPPING_NAME,
@@ -49,6 +50,7 @@ describe('HDR presets', () => {
     expect(MODEL_TONE_MAPPING_NAME).toBe('AgX')
     expect(MODEL_TONE_MAPPING_EXPOSURE).toBe(1)
     expect(MODEL_OUTPUT_COLOR_SPACE).toBe(THREE.SRGBColorSpace)
+    expect(MODEL_HDR_INTENSITY_SCALE).toBe(0.25)
   })
 
   it('defines a world-space grid', () => {
@@ -59,14 +61,14 @@ describe('HDR presets', () => {
   it('parses Blender environment controls and rejects invalid values', () => {
     expect(parseHdrSettings({
       modelHdrRotation: 90,
-      modelHdrStrength: 2.5,
+      modelHdrStrength: 1.5,
       modelHdrOpacity: 0.4,
       modelHdrBlur: 0.2
-    })).toEqual({ rotation: 90, strength: 2.5, opacity: 0.4, blur: 0.2 })
+    })).toEqual({ rotation: 90, strength: 1.5, opacity: 0.4, blur: 0.2 })
 
     expect(parseHdrSettings({
       modelHdrRotation: 999,
-      modelHdrStrength: -1,
+      modelHdrStrength: 2.5,
       modelHdrOpacity: 'half',
       modelHdrBlur: 2
     })).toEqual(DEFAULT_HDR_SETTINGS)
