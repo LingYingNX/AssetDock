@@ -248,8 +248,11 @@ function createWindow(): void {
   }
 }
 
-// 单实例锁:第二实例启动时聚焦既有窗口并退出,避免并发写库
-if (!app.requestSingleInstanceLock()) {
+// 单实例锁:第二实例启动时聚焦既有窗口并退出,避免并发写库。
+// 未打包构建(dev、启动.exe、worktree 分支)不抢锁:测试时要能同时开安装版与分支版对比界面。
+// 代价是两个实例共用同一个 userData 与库文件,别在两边同时改数据。
+const singleInstance = app.isPackaged ? app.requestSingleInstanceLock() : true
+if (!singleInstance) {
   app.quit()
 } else {
   app.on('second-instance', () => { showMainWindow() })
