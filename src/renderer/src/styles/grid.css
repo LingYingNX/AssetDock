@@ -110,6 +110,9 @@
 /* 悬停时盖上的原图:GIF 只有原图会动,缩略图是静态单帧 */
 .gif-live{position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .thumb.uw .gif-live,.thumb.uh .gif-live{object-fit:contain}
+/* 动图原图解码完再收起静态帧:GIF 的透明区会让下面那层透上来,两帧叠成重影。
+   等 .loaded 才隐藏,避免原图没到之前卡片先空一下。 */
+.thumb.gif-on:has(.gif-live.loaded)>img:not(.gif-live){opacity:0}
 .dur{position:absolute;right:3px;bottom:3px;z-index:2;padding:2px 7px;border-radius:4px;font-size:var(--fs-micro);font-weight:600;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6)}
 /* 选中环:未选中 1px --line,选中再叠一层 box-shadow 外环就变成视觉 2px 蓝框,
    比 1px 灰框「厚」一档——卡片在选中瞬间像被撑了一下。改成只切 border-color,

@@ -146,6 +146,11 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
   const cardCls = cls
 
   const isVideo = a.type === 'video'
+  /* 动图播放层只给 GIF:原图盖在静态缩略图上,其它格式换上来看不出区别,还白读一遍原图。
+     GIF 常带透明区,静态帧会从透明处透出来,两层叠成重影,所以 gif-on 负责收起静态帧。
+     列表视图把 .gif-live 整个 display:none,但隐藏的 <img> 仍会加载并触发 onLoad,
+     静态帧被收起后行内缩略图会变成空白;列表本来就不播动图,直接不挂这一层。 */
+  const showGif = view !== 'list' && a.format === 'GIF' && !!a.originalUrl && (gifLive || (disp.gif === 'auto' && inView))
   const canMove = a.dbId != null && a.libraryId != null && !a.missing && !a.deletedAt
 
   return (
@@ -234,7 +239,7 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
         }}
       />
       <div
-        className={`thumb${a.thumbClass ? ` ${a.thumbClass}` : ''}${ultraWide ? ' uw' : ''}${ultraTall ? ' uh' : ''}`}
+        className={`thumb${a.thumbClass ? ` ${a.thumbClass}` : ''}${ultraWide ? ' uw' : ''}${ultraTall ? ' uh' : ''}${showGif ? ' gif-on' : ''}`}
         style={ar ? ({ ['--ar' as string]: ar } as React.CSSProperties) : undefined}
         aria-hidden="true"
       >
@@ -261,7 +266,7 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
           </div>
         ) : null}
 
-        {(gifLive || (disp.gif === 'auto' && inView)) && a.originalUrl ? (
+        {showGif ? (
           <img className={gifReady ? 'gif-live loaded' : 'gif-live'} src={a.originalUrl} alt="" draggable={false} onLoad={() => setGifReady(true)} />
         ) : null}
         {isVideo && (
