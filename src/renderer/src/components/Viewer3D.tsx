@@ -708,6 +708,7 @@ export function Viewer3D({
 
     let fbxMaterials: Map<string, FbxMaterialData> | undefined
     const fbxTextures = new Map<number, THREE.Texture>()
+    const fbxSourceTextures = new Set<THREE.Texture>()
     const fbxMappedTextures = new Set<THREE.Texture>()
     onProgressRef.current?.(0)
     fetchWithProgress(url)
@@ -743,8 +744,9 @@ export function Viewer3D({
           } finally {
             THREE.TextureLoader.prototype.load = originalLoad
             for (const texture of captured) {
+              fbxSourceTextures.add(texture)
               const fbxId = (texture as THREE.Texture & { ID?: number }).ID
-              if (fbxId) fbxTextures.set(fbxId, texture)
+              if (typeof fbxId === 'number' && Number.isInteger(fbxId)) fbxTextures.set(fbxId, texture)
             }
           }
         }
@@ -914,7 +916,7 @@ export function Viewer3D({
       for (const mats of originalMaterials.values()) {
         for (const m of Array.isArray(mats) ? mats : [mats]) disposeMaterial(m)
       }
-      for (const tex of fbxTextures.values()) disposeTexture(tex)
+      for (const tex of fbxSourceTextures) disposeTexture(tex)
       for (const tex of fbxMappedTextures) disposeTexture(tex)
       disposeMaterial(solidMaterial)
       renderer.dispose()
