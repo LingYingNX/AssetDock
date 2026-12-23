@@ -757,7 +757,7 @@ export function Viewer3D({
         }
         return loadExtendedModel(format, url, baseUrl, buf)
       })
-      .then((model) => {
+      .then(async (model) => {
         if (loadTimer) clearTimeout(loadTimer)
         if (loadController.signal.aborted) return
         if (!model) throw new Error('empty model')
@@ -842,6 +842,27 @@ export function Viewer3D({
         window.__threeStats!.metalnessMaps = metalnessMaps
         window.__threeStats!.roughnessMaps = roughnessMaps
         applyShade(currentShade)
+        /* FBX 的内嵌贴图由 TextureLoader 异步解码:parse 返回时贴图还没就绪,
+           离屏缩略图会在此刻截图,拿到的是纯黑模型。等材质贴图都解码完再宣布就绪。 */
+        const pendingTextures: Promise<void>[] = []
+        const waitingTextures = new Set<THREE.Texture>()
+        for (const material of materials) {
+          for (const slot of MATERIAL_TEXTURE_SLOTS) {
+            const texture = (material as unknown as Record<string, unknown>)[slot] as THREE.Texture | null | undefined
+            if (!texture || !texture.isTexture || texture.image || waitingTextures.has(texture)) continue
+            waitingTextures.add(texture)
+            pendingTextures.push(new Promise<void>((resolve) => {
+              const deadline = Date.now() + 10_000
+              const tick = (): void => {
+                if (disposed || texture.image || Date.now() > deadline) resolve()
+                else setTimeout(tick, 50)
+              }
+              tick()
+            }))
+          }
+        }
+        if (pendingTextures.length > 0) await Promise.all(pendingTextures)
+        if (disposed) return
         // 场景与材质准备完毕后才通知灯箱和缩略图生成器。
         onProgressRef.current?.(100)
         onLoaded?.()

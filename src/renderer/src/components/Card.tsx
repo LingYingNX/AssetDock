@@ -375,7 +375,8 @@ function CardView({ a, view, selectionOrder }: { a: Asset; view: string; selecti
         ? createPortal(
             <img
               className="zoom-preview"
-              src={previewSrc}
+              /* 放大镜也用原图:GIF 的缩略图是静态单帧,拿它放大就只剩静止画面 */
+              src={(a.format === 'GIF' ? a.originalUrl : null) ?? previewSrc}
               alt=""
               draggable={false}
               data-open={zoom.open}
