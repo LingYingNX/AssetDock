@@ -98,10 +98,21 @@ export async function extractPaletteFromImage(absPath: string): Promise<PaletteC
     const sharp = (await import('sharp')).default
     const { data, info } = await sharpTask(() => sharp(absPath)
       .resize(64, 64, { fit: 'inside' })
-      .removeAlpha()
+      .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true }))
-    return await extractPalette(data, info.width, info.height)
+    /* 透明像素的 RGB 通常是 0:removeAlpha 会把它们当黑色算进主色,
+       透明背景的 SVG/PNG 因此抽成整块 #000000。只把 alpha≥128 的像素交给 k-means。 */
+    const rgb = Buffer.allocUnsafe(info.width * info.height * 3)
+    let n = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue
+      rgb[n++] = data[i]
+      rgb[n++] = data[i + 1]
+      rgb[n++] = data[i + 2]
+    }
+    if (n === 0) return []
+    return await extractPalette(rgb.subarray(0, n), info.width, info.height)
   } catch {
     return []
   }

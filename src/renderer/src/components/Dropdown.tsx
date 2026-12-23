@@ -19,6 +19,10 @@ export interface MenuItem {
   /** 可折叠分组标题:提供 onToggleGroup 后标题变成按钮,groupOpen 决定箭头方向与子项是否渲染 */
   groupOpen?: boolean
   onToggleGroup?: () => void
+  /** 网格面板中独占整行(格式筛选的「全部格式」) */
+  wide?: boolean
+  /** 网格多选:由调用方给出选中态;未设置时仍按 id === value 单选 */
+  selected?: boolean
 }
 
 interface DropdownProps {
@@ -26,7 +30,11 @@ interface DropdownProps {
   items: MenuItem[]
   value: string
   compact?: boolean
-  onPick: (id: string) => void
+  /** 网格面板外观:选项为等宽网格单元,分组标题与 wide 项独占整行 */
+  grid?: boolean
+  /** 点选后保持菜单打开,不自动 setOpenMenu(null) */
+  stayOpenOnPick?: boolean
+  onPick: (id: string, event?: React.MouseEvent) => void
   /** 悬停打开的菜单:指针进入面板时取消触发器的延迟关闭 */
   onPointerEnter?: () => void
 }
@@ -35,7 +43,7 @@ interface DropdownProps {
  * 单选下拉菜单:定位到触发按钮下方,宽度按内容收缩。
  * 选中项以左缘蓝条 + 加粗蓝字标识(不用勾选列,避免撑宽菜单)。
  */
-export function Dropdown({ id, items, value, compact = false, onPick, onPointerEnter }: DropdownProps): React.JSX.Element | null {
+export function Dropdown({ id, items, value, compact = false, grid = false, stayOpenOnPick = false, onPick, onPointerEnter }: DropdownProps): React.JSX.Element | null {
   const openMenu = useUI((s) => s.openMenu)
   const setOpenMenu = useUI((s) => s.setOpenMenu)
   const ref = useRef<HTMLDivElement>(null)
@@ -126,53 +134,86 @@ export function Dropdown({ id, items, value, compact = false, onPick, onPointerE
 
   if (!mounted) return null
 
+  const pick = (it: MenuItem, event?: React.MouseEvent): void => {
+    if (it.disabled) return
+    onPick(it.id, event)
+    if (!stayOpenOnPick) setOpenMenu(null)
+  }
+
   const node = (
     <div
       ref={ref}
-      className={`menu glass-menu pick-menu${compact ? ' compact-menu' : ''}${id.startsWith('tab-') ? '' : ' menu-filter'}${shown ? ' open' : ' closing'}`}
+      className={`menu glass-menu pick-menu${compact ? ' compact-menu' : ''}${id.startsWith('tab-') ? '' : ' menu-filter'}${grid ? ' format-menu' : ''}${shown ? ' open' : ' closing'}`}
       role="menu"
       onPointerEnter={onPointerEnter}
       onPointerLeave={() => setOpenMenu(null)}
     >
-      {items.map((it) => {
-        const on = it.id === value
-        if (it.onToggleGroup) {
-          return (
-            <button
-              key={it.id}
-              type="button"
-              className="menu-fold"
-              aria-expanded={it.groupOpen}
-              onClick={it.onToggleGroup}
-            >
-              <Icon name="chev-r" className={it.groupOpen ? 'open' : undefined} />
-              <span>{it.heading}</span>
-            </button>
-          )
-        }
-        return (
-          <div key={it.id}>
-            {it.heading ? <div className="menu-head">{it.heading}</div> : null}
-            <button
-              className={on ? 'on' : undefined}
-              disabled={it.disabled}
-              role="menuitemradio"
-              aria-checked={on}
-              onClick={() => {
-                if (it.disabled) return
-                onPick(it.id)
-                setOpenMenu(null)
-              }}
-            >
-              {it.icon ? <Icon name={it.icon} /> : null}
-              {it.dotColor ? <span className="dot" style={{ background: it.dotColor }} /> : null}
-              <span className="lbl">{it.label}</span>
-              {it.sub ? <span className="sub">{it.sub}</span> : null}
-            </button>
-            {it.groupEnd ? <div className="sep" /> : null}
-          </div>
-        )
-      })}
+      {grid
+        ? items.map((it) => {
+            if (it.onToggleGroup) {
+              return (
+                <button
+                  key={it.id}
+                  type="button"
+                  className="fmt-fold"
+                  aria-expanded={it.groupOpen}
+                  onClick={it.onToggleGroup}
+                >
+                  <Icon name="chev-r" className={it.groupOpen ? 'open' : undefined} />
+                  <span>{it.heading}</span>
+                </button>
+              )
+            }
+            const on = it.selected ?? it.id === value
+            return (
+              <button
+                key={it.id}
+                type="button"
+                className={`fmt-opt${it.wide ? ' wide' : ''}${on ? ' on' : ''}`}
+                disabled={it.disabled}
+                role="menuitemcheckbox"
+                aria-checked={on}
+                onClick={(event) => pick(it, event)}
+              >
+                <span className="lbl">{it.label}</span>
+              </button>
+            )
+          })
+        : items.map((it) => {
+            const on = it.id === value
+            if (it.onToggleGroup) {
+              return (
+                <button
+                  key={it.id}
+                  type="button"
+                  className="menu-fold"
+                  aria-expanded={it.groupOpen}
+                  onClick={it.onToggleGroup}
+                >
+                  <Icon name="chev-r" className={it.groupOpen ? 'open' : undefined} />
+                  <span>{it.heading}</span>
+                </button>
+              )
+            }
+            return (
+              <div key={it.id}>
+                {it.heading ? <div className="menu-head">{it.heading}</div> : null}
+                <button
+                  className={on ? 'on' : undefined}
+                  disabled={it.disabled}
+                  role="menuitemradio"
+                  aria-checked={on}
+                  onClick={(event) => pick(it, event)}
+                >
+                  {it.icon ? <Icon name={it.icon} /> : null}
+                  {it.dotColor ? <span className="dot" style={{ background: it.dotColor }} /> : null}
+                  <span className="lbl">{it.label}</span>
+                  {it.sub ? <span className="sub">{it.sub}</span> : null}
+                </button>
+                {it.groupEnd ? <div className="sep" /> : null}
+              </div>
+            )
+          })}
     </div>
   )
   return createPortal(node, document.body)

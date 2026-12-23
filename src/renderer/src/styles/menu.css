@@ -131,6 +131,31 @@
 .menu.pick-menu.menu-filter::-webkit-scrollbar{width:3px}
 .menu.pick-menu.menu-filter::-webkit-scrollbar-track{background:transparent}
 .menu.pick-menu.menu-filter::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border:0;border-radius:2px}
+/* 格式筛选:纵向列表改为网格面板。选项等宽排 4 列,「全部格式」独占整行;
+   分组行是单个折叠按钮(.fmt-fold,点击只展开/收起,不参与筛选)。
+   分组行不高亮:悬停/选中都不改背景与文字色,选中态只落在格式单元(.fmt-opt.on)上。
+   点选后菜单不关(stayOpenOnPick),指针移出面板由 onPointerLeave 关闭。 */
+.menu.pick-menu.format-menu{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;align-content:start;
+  width:356px;max-width:calc(100vw - 16px);padding:8px}
+.menu.pick-menu.format-menu .fmt-opt{justify-content:flex-start;min-width:0;height:28px;min-height:0;padding:0 6px;gap:0;border-radius:var(--r-xs);
+  background:var(--field-bg);color:var(--t2);font-size:var(--fs-cap);font-weight:600;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu.pick-menu.format-menu .fmt-opt .lbl{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.menu.pick-menu.format-menu .fmt-opt:hover{background:var(--bg3);color:var(--t1)}
+/* 选中只换底色与文字色,不额外加边框;键盘焦点也用底色提示而不是 2px 描边加粗。 */
+.menu.pick-menu.format-menu .fmt-opt.on{background:var(--acc-soft);color:var(--acc2)}
+.menu.pick-menu.format-menu .fmt-opt:focus-visible{outline:none;background:var(--bg3);color:var(--t1)}
+.menu.pick-menu.format-menu .fmt-opt.on:focus-visible{background:var(--acc-soft);color:var(--acc2)}
+.menu.pick-menu.format-menu .fmt-opt.wide{grid-column:1/-1}
+.menu.pick-menu.format-menu .fmt-fold{grid-column:1/-1;justify-content:flex-start;gap:2px;height:24px;min-height:0;margin-top:2px;padding:0 2px;border-radius:var(--r-xs);
+  background:none;color:var(--t2);font-size:var(--fs-cap);font-weight:650;letter-spacing:.08em;white-space:nowrap;text-align:left}
+.menu.pick-menu.format-menu .fmt-fold .ic{width:var(--ic-xs);height:var(--ic-xs);transition:transform var(--dur-hover) var(--ease-out)}
+.menu.pick-menu.format-menu .fmt-fold .ic.open{transform:rotate(90deg)}
+.menu.pick-menu.format-menu .fmt-fold:hover{background:none;color:var(--t2)}
+.menu.pick-menu.format-menu .fmt-fold:hover .ic{color:var(--t3)}
+/* 分组行点击不要全局 button:active 的 scale(.97) 回弹,避免点分组时整行抖动 */
+.menu.pick-menu.format-menu .fmt-fold:active{transform:none;opacity:1}
+/* 格式单元点击同样不缩放:多选时连续点选不应有放大缩小回弹 */
+.menu.pick-menu.format-menu .fmt-opt:active{transform:none;opacity:1}
 
 /* 标签筛选面板:尺寸固定,避免标签增多后把筛选条撑宽。
    左栏保留内置入口和用户总分类;右侧每行严格 4 条、间距 4px。

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   assignTagToGroup,
   formatMenuGroups,
+  nextFormatSelection,
   parseTagGroups,
   tagItemsForCategory,
   tagMenuItems,
@@ -29,7 +30,7 @@ const asset = (id: string, tags: Asset['tags'], patch: Partial<Asset> = {}): Ass
 
 describe('format filter menu', () => {
   it('keeps only formats present in the current view and respects collapse state', () => {
-    const groups = formatMenuGroups(new Set(['HTML', 'SVG']), 'all', ['image'])
+    const groups = formatMenuGroups(new Set(['HTML', 'SVG']), [], ['image'])
     expect(groups.map((group) => ({
       type: group.type,
       formats: [...group.formats],
@@ -41,9 +42,28 @@ describe('format filter menu', () => {
   })
 
   it('keeps the selected format available and drops empty groups', () => {
-    const groups = formatMenuGroups(new Set(['HTML']), 'JPG', [])
+    const groups = formatMenuGroups(new Set(['HTML']), ['JPG'], [])
     expect(groups.map((group) => group.type)).toEqual(['image', 'document'])
     expect(groups[0].formats).toEqual(['JPG'])
+  })
+
+  it('plain click narrows selection to the clicked format, click again on the only one clears', () => {
+    expect(nextFormatSelection([], ['JPG'])).toEqual(['JPG'])
+    expect(nextFormatSelection(['JPG'], ['JPG'])).toEqual([])
+    expect(nextFormatSelection(['JPG', 'PNG'], ['JPG'])).toEqual(['JPG'])
+    expect(nextFormatSelection(['JPG', 'PNG'], ['WEBP'])).toEqual(['WEBP'])
+  })
+
+  it('shift replaces with the anchor range like Windows, ctrl+shift adds the range, ctrl toggles', () => {
+    const order = ['JPG', 'PNG', 'WEBP', 'GIF', 'MP4']
+    expect(nextFormatSelection(['JPG'], ['GIF'], { shift: true, anchor: 'JPG', order })).toEqual(['JPG', 'PNG', 'WEBP', 'GIF'])
+    expect(nextFormatSelection(['GIF'], ['JPG'], { shift: true, anchor: 'GIF', order })).toEqual(['JPG', 'PNG', 'WEBP', 'GIF'])
+    expect(nextFormatSelection(['MP4'], ['PNG'], { shift: true, anchor: 'JPG', order })).toEqual(['JPG', 'PNG'])
+    expect(nextFormatSelection(['MP4'], ['PNG'], { shift: true, ctrl: true, anchor: 'JPG', order })).toEqual(['MP4', 'JPG', 'PNG'])
+    expect(nextFormatSelection(['JPG'], ['PNG'], { shift: true })).toEqual(['PNG'])
+    expect(nextFormatSelection(['JPG'], ['PNG'], { ctrl: true })).toEqual(['JPG', 'PNG'])
+    expect(nextFormatSelection(['JPG', 'PNG'], ['JPG'], { ctrl: true })).toEqual(['PNG'])
+    expect(nextFormatSelection(['JPG', 'MP4'], ['JPG'], { ctrl: true })).toEqual(['MP4'])
   })
 })
 

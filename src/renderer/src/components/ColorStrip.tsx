@@ -1,31 +1,19 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useUI } from '../store/ui'
-import { DEFAULT_FILTERS, aggregatePalette, queryAssets } from '../data/query'
 import { useMenuFocus } from './useMenuFocus'
 import { cancelColorMenuClose, scheduleColorMenuClose } from '../data/color-menu'
+import { hexToHsv, hexToRgb, hsvToHex, normalizeHex, type Hsv } from '../data/color-picker'
 
 /**
- * 颜色构造:当前视图素材 palette 加权聚合前 8 色。
- * 以浮层下拉呈现,不再占据筛选条下方的整条横向空间。
- * 聚合不含自身选中(stripColor),避免自反馈。
+ * 颜色构造:取色器(SV 方块 + 色相条 + 数值读数 + hex 输入),
+ * 拖动或手输都写入 stripColor;有筛选值时显示「清除颜色筛选」。
  */
 export function ColorStrip(): React.JSX.Element | null {
   const cbarOpen = useUI((s) => s.cbarOpen)
   const stripColor = useUI((s) => s.stripColor)
   const setStripColor = useUI((s) => s.setStripColor)
-  const assets = useUI((s) => s.assets)
-  const nav = useUI((s) => s.nav)
   const ref = useRef<HTMLDivElement>(null)
-
-  const strip = useMemo(
-    () => (cbarOpen
-      ? aggregatePalette(
-          queryAssets(assets, { nav, search: '', filters: DEFAULT_FILTERS, stripColor: null }).filter((a) => a.type === 'image')
-        )
-      : []),
-    [cbarOpen, assets, nav]
-  )
 
   /* 三态:open 决定外观,shown 决定是否带 .open,mounted 决定是否留在 DOM。
      原来 `if (!cbarOpen) return null` 一关就卸载,menu.css 里 `.menu` 的 transition
@@ -35,15 +23,6 @@ export function ColorStrip(): React.JSX.Element | null {
   const [mounted, setMounted] = useState(cbarOpen)
   const [shown, setShown] = useState(cbarOpen)
   useMenuFocus(cbarOpen && mounted, ref, () => useUI.getState().toggleCbar())
-
-  /* 退场期间 cbarOpen 已是 false,strip 会立刻算成空数组,浮层会在淡出时
-     把内容换成「无颜色数据」—— 与 ThumbProgress 退场抽空文案是同一类问题。
-     留住最后一次非空结果,只在退场期间改用它;展开状态下始终用实时结果,
-     否则换到没有调色板的视图再打开会显示上一次的旧颜色。 */
-  const [lastStrip, setLastStrip] = useState(strip)
-  useEffect(() => {
-    if (cbarOpen && strip.length > 0) setLastStrip(strip)
-  }, [cbarOpen, strip])
 
   useEffect(() => {
     if (cbarOpen) {
@@ -97,9 +76,109 @@ export function ColorStrip(): React.JSX.Element | null {
     }
   }, [cbarOpen])
 
+  /* 取色器状态:打开时以当前筛选色为初值,没有筛选色就落到默认蓝。
+     指针位置与筛选值同源,不会出现「面板显示一个色、筛的是另一个色」。 */
+  const [hsv, setHsv] = useState<Hsv>({ h: 228, s: 130, v: 225 })
+  const hsvRef = useRef(hsv)
+  hsvRef.current = hsv
+  /* 面板显示的 hex 单独存一份,不每帧从 hsv 反推:hsv 取整后转回来可能差 1 个色阶
+     (#3CDDCE → #3CDDCD),反推会让输入框与预览、读数对不上。 */
+  const [shownHex, setShownHex] = useState('#6E85E1')
+  const [hexDraft, setHexDraft] = useState('')
+  const hexFocused = useRef(false)
+
+  /* 打开那一次读取初值:只在 cbarOpen 变 true 时写入,展开期间拖动取色器不被回写。 */
+  const openInitial = useRef<string | null>(null)
+  openInitial.current = stripColor
+  useEffect(() => {
+    if (!cbarOpen) return
+    /* 输入框在面板关闭时会随 DOM 卸载,onBlur 不会触发;不清掉这个标记,
+       下次打开时输入框会一直显示上次手输的旧值。 */
+    hexFocused.current = false
+    const initial = openInitial.current
+    const next = initial ? hexToHsv(initial) : null
+    if (next && initial) {
+      setHsv(next)
+      setShownHex(initial)
+      setHexDraft(initial)
+    }
+  }, [cbarOpen])
+
+  const rgb = hexToRgb(shownHex)
+
+  useEffect(() => {
+    if (!hexFocused.current) setHexDraft(shownHex)
+  }, [shownHex])
+
+  /* 这两个 ref 必须在 `if (!mounted) return null` 之前:早退会让两次渲染的 hook 数量不一致,
+     React 抛 #310 并丢弃整棵子树(点按钮完全没反应)。 */
+  const svRef = useRef<HTMLDivElement>(null)
+  const hueRef = useRef<HTMLDivElement>(null)
+
   if (!mounted) return null
 
-  const cell = strip.length > 0 ? strip : lastStrip
+  /* 拖动取色器:pointerdown 后指针捕获到控件上,拖出边界仍继续更新,松开即结束。
+     写入筛选值放在事件回调里,不放进 setState 的 updater——StrictMode 会双调用 updater,
+     在那里调用 setStripColor 会把副作用执行两遍。 */
+  const apply = (next: Hsv): void => {
+    setHsv(next)
+    const nextHex = hsvToHex(next)
+    setShownHex(nextHex)
+    setStripColor(nextHex)
+  }
+
+  const dragStart = (
+    event: React.PointerEvent,
+    track: (clientX: number, clientY: number) => void
+  ): void => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    const el = event.currentTarget as HTMLElement
+    el.setPointerCapture(event.pointerId)
+    track(event.clientX, event.clientY)
+    const move = (e: PointerEvent): void => track(e.clientX, e.clientY)
+    const up = (): void => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+
+  const trackSv = (clientX: number, clientY: number): void => {
+    const el = svRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) return
+    const x = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+    const y = Math.min(1, Math.max(0, (clientY - r.top) / r.height))
+    apply({ h: hsvRef.current.h, s: Math.round(x * 255), v: Math.round((1 - y) * 255) })
+  }
+
+  const trackHue = (clientX: number): void => {
+    const el = hueRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0) return
+    const x = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+    apply({ ...hsvRef.current, h: Math.round(x * 360) })
+  }
+
+  /* hex 输入:合法值立即写入筛选;非法值只回退显示,不把半截输入当成颜色 */
+  const commitHex = (value: string): void => {
+    const norm = normalizeHex(value)
+    const next = norm ? hexToHsv(norm) : null
+    if (!norm || !next) {
+      setHexDraft(shownHex)
+      return
+    }
+    setHsv(next)
+    setShownHex(norm)
+    setStripColor(norm)
+    setHexDraft(norm)
+  }
 
   const node = (
     <div
@@ -111,26 +190,50 @@ export function ColorStrip(): React.JSX.Element | null {
       onPointerEnter={cancelColorMenuClose}
       onPointerLeave={(event) => { if ((event.relatedTarget as Node | null) === document.getElementById('colorBtn')) return; scheduleColorMenuClose(() => { if (useUI.getState().cbarOpen) useUI.getState().toggleCbar() }) }}
     >
-      {cell.length === 0 ? (
-        <div className="menu-empty">当前视图无颜色数据</div>
-      ) : (
-        <div className="color-grid">
-          {cell.map((c) => (
-            <button
-              key={c.hex}
-              className={`cs${stripColor === c.hex ? ' on' : ''}`}
-              style={{ background: c.hex }}
-              title={c.hex}
-              role="menuitemradio"
-              aria-checked={stripColor === c.hex}
-              aria-label={`${c.hex}，占 ${c.ratio}%`}
-              onClick={() => setStripColor(stripColor === c.hex ? null : c.hex)}
-            >
-              <em>{c.ratio}%</em>
-            </button>
-          ))}
+      <div className="picker">
+        <div className="picker-main">
+          <div
+            ref={svRef}
+            className="picker-sv"
+            style={{ background: `linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,hsl(${hsv.h} 100% 50%))` }}
+            onPointerDown={(event) => dragStart(event, trackSv)}
+          >
+            <span
+              className="picker-sv-dot"
+              style={{ left: `${(hsv.s / 255) * 100}%`, top: `${(1 - hsv.v / 255) * 100}%` }}
+            />
+          </div>
+          <div ref={hueRef} className="picker-hue" onPointerDown={(event) => dragStart(event, trackHue)}>
+            <span className="picker-hue-dot" style={{ left: `${(hsv.h / 360) * 100}%` }} />
+          </div>
+          <div className="picker-hexrow">
+            <input
+              className="picker-hex"
+              value={hexDraft}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="十六进制颜色"
+              onFocus={() => { hexFocused.current = true }}
+              onChange={(event) => setHexDraft(event.target.value)}
+              onBlur={(event) => { hexFocused.current = false; commitHex(event.target.value) }}
+              onKeyDown={(event) => { if (event.key === 'Enter') commitHex(event.currentTarget.value) }}
+            />
+            <span className="picker-preview" style={{ background: shownHex }} />
+          </div>
         </div>
-      )}
+        <div className="picker-readout">
+          <span className="picker-readout-title">当前颜色</span>
+          <div className="picker-values">
+            <label>H<input readOnly tabIndex={-1} value={Math.round(hsv.h)} /></label>
+            <label>R<input readOnly tabIndex={-1} value={rgb?.r ?? 0} /></label>
+            <label>S<input readOnly tabIndex={-1} value={Math.round(hsv.s)} /></label>
+            <label>G<input readOnly tabIndex={-1} value={rgb?.g ?? 0} /></label>
+            <label>V<input readOnly tabIndex={-1} value={Math.round(hsv.v)} /></label>
+            <label>B<input readOnly tabIndex={-1} value={rgb?.b ?? 0} /></label>
+          </div>
+        </div>
+      </div>
+
       {stripColor ? (
         <button className="color-menu-clear" onClick={() => setStripColor(null)}>清除颜色筛选</button>
       ) : null}

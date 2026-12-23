@@ -185,13 +185,32 @@ input[type=range]:hover::-webkit-slider-thumb{background:var(--acc2)}
 }
 
 /* ---------- 颜色构造(浮层下拉,不再占据内容区高度) ---------- */
-.color-menu{width:max-content;padding:6px}
-.color-grid{display:grid;grid-template-columns:repeat(4,46px);gap:6px}
-.cs{position:relative;width:46px;height:var(--h-md);border-radius:var(--r-sm);border:1px solid var(--line2);display:flex;align-items:flex-end;padding:3px 5px;cursor:pointer;transition:box-shadow var(--dur-hover) var(--ease-out),opacity var(--dur-press) var(--ease-out)}
-.cs:hover{box-shadow:inset 0 0 0 1px var(--acc-line)}
-.cs em{font:600 var(--fs-cap)/1 var(--font-mono);font-style:normal;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.65)}
-.cs.on{box-shadow:0 0 0 2px var(--menu-solid),0 0 0 3.5px var(--acc)}
-.color-menu button.on::before{content:none}
+/* pick-menu 的 260px 上限是给单选列表的;取色器要并排放 SV 方块与读数,
+   必须自己放开宽度,否则右侧读数被压成一条。 */
+.menu.pick-menu.color-menu{width:max-content;max-width:calc(100vw - 16px);padding:8px}
+.picker{display:flex;gap:8px;align-items:flex-start}
+.picker-main{display:flex;flex-direction:column;gap:8px;width:184px}
+/* SV 方块:底色由内联渐变给出(白→纯色相,再叠黑→透明),指针是描边圆环 */
+.picker-sv{position:relative;width:184px;height:146px;border-radius:var(--r-sm);cursor:crosshair;touch-action:none;box-shadow:inset 0 0 0 1px var(--line2)}
+.picker-sv-dot{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 1px 4px rgba(0,0,0,.4);pointer-events:none}
+/* 色相条必须用 linear-gradient:--grad-rainbow 是 conic 色轮,压进 184×12 的横条后
+   只剩中心附近的一小段,看起来是橙→黄而不是完整色相。 */
+.picker-hue{position:relative;width:184px;height:12px;border-radius:999px;cursor:pointer;touch-action:none;
+  background:linear-gradient(to right,#F00 0%,#FF0 16.67%,#0F0 33.33%,#0FF 50%,#00F 66.67%,#F0F 83.33%,#F00 100%)}
+.picker-hue-dot{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 1px 4px rgba(0,0,0,.4);pointer-events:none}
+.picker-hexrow{display:flex;align-items:center;gap:8px}
+.picker-hex{flex:1;min-width:0;height:var(--h-sm);padding:0 10px;border:1px solid var(--field-line);border-radius:var(--r-sm);background:var(--field-bg);color:var(--t1);font-family:var(--font-mono);font-size:var(--fs-body);outline:none}
+.picker-hex:focus{border-color:var(--acc-line)}
+.picker-preview{flex:none;width:32px;height:var(--h-sm);border-radius:var(--r-sm);border:1px solid var(--line2)}
+.picker-readout{display:flex;flex-direction:column;gap:6px;width:124px}
+.picker-readout-title{font-size:var(--fs-cap);font-weight:600;color:var(--t2)}
+/* 两列 H/R、S/G、V/B:与图一一致,读数是只读展示,不抢键盘焦点 */
+.picker-values{display:grid;grid-template-columns:1fr 1fr;gap:6px 6px}
+.picker-values label{display:flex;align-items:center;gap:6px;font-size:var(--fs-cap);color:var(--t2)}
+.picker-values input{flex:1;min-width:0;width:100%;height:var(--h-xs);padding:0 6px;border:1px solid var(--field-line);border-radius:var(--r-sm);background:var(--field-bg);color:var(--t1);font-family:var(--font-mono);font-size:var(--fs-cap);text-align:right;outline:none}
+/* 数字框的上下步进箭头在 24px 高度里会挤掉数字,统一隐藏 */
+.picker-values input::-webkit-inner-spin-button,
+.picker-values input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .color-menu-clear{margin-top:7px;width:100%;height:var(--h-sm);border-radius:var(--r-sm);font-size:var(--fs-body);color:var(--acc2);background:var(--acc-soft)}
 .color-menu-clear:hover{color:var(--t1)}
 

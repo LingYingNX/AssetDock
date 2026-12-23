@@ -3,7 +3,7 @@ import { formatCapability, formatFullDate, formatRelativeDate, formatResolution,
 import type { Asset, NavKey } from '../src/renderer/src/data/types'
 import { tagNavKey, tagsFromNav } from '../src/renderer/src/data/tag-nav'
 
-const filters: Filters = { format: 'all', shape: 'all', size: 'all', rating: 'all', tags: [] }
+const filters: Filters = { formats: [], shape: 'all', size: 'all', rating: 'all', tags: [] }
 const asset = (patch: Partial<Asset>): Asset => ({
   id: 'a', type: 'image', format: 'JPG', name: 'asset', sizeBytes: 1, importedAt: '2026-09-10T00:00', rating: 0,
   favorite: false, tags: [], folders: [], note: '', palette: [], ...patch
@@ -23,7 +23,7 @@ describe('queryAssets', () => {
 
   it('supports type, rating, tag and text filtering', () => {
     const assets = [asset({ id: 'photo', name: 'mountain', rating: 5, tags: [{ name: 'nature', color: '#3ECF8E' }] }), asset({ id: 'movie', type: 'video', format: 'MP4', name: 'river' })]
-    expect(query(assets, 'all', { format: 'photo', rating: '5', tags: ['nature'] }).map((item) => item.id)).toEqual(['photo'])
+    expect(query(assets, 'all', { formats: ['JPG', 'PNG', 'WEBP'], rating: '5', tags: ['nature'] }).map((item) => item.id)).toEqual(['photo'])
     expect(queryAssets(assets, { nav: 'all', search: 'river', filters, stripColor: null }).map((item) => item.id)).toEqual(['movie'])
   })
 
@@ -53,8 +53,8 @@ describe('queryAssets', () => {
     const photo = asset({ id: 'photo', width: 1920, height: 1080 })
     const assets = [css, photo]
 
-    expect(query(assets, 'all', { format: 'css' }).map((x) => x.id)).toEqual(['css'])
-    expect(query(assets, 'all', { format: 'photo' }).map((x) => x.id)).toEqual(['photo'])
+    expect(query(assets, 'all', { formats: ['CSS'] }).map((x) => x.id)).toEqual(['css'])
+    expect(query(assets, 'all', { formats: ['JPG', 'PNG', 'WEBP'] }).map((x) => x.id)).toEqual(['photo'])
     // CSS 没有尺寸:沿用无尺寸素材的既有语义(ar 按 1:1、像素按 0 参与),
     // 因此在「方形」与「小图」筛选中被纳入,在「全景」与「大图」筛选中被排除
     expect(query(assets, 'all', { shape: 'square' }).map((x) => x.id)).toEqual(['css'])
@@ -62,6 +62,13 @@ describe('queryAssets', () => {
     expect(query(assets, 'all', { shape: 'pano' }).map((x) => x.id)).toEqual([])
     expect(query(assets, 'all', { size: 'small' }).map((x) => x.id)).toEqual(['css', 'photo'])
     expect(query(assets, 'all', { size: 'large' }).map((x) => x.id)).toEqual([])
+  })
+
+  it('filters by any of the selected formats and treats an empty list as all', () => {
+    const assets = [asset({ id: 'jpg', format: 'JPG' }), asset({ id: 'png', format: 'PNG' }), asset({ id: 'mp4', type: 'video', format: 'MP4' })]
+    expect(query(assets, 'all', { formats: ['JPG', 'PNG'] }).map((x) => x.id)).toEqual(['jpg', 'png'])
+    expect(query(assets, 'all', { formats: ['MP4'] }).map((x) => x.id)).toEqual(['mp4'])
+    expect(query(assets, 'all', { formats: [] }).map((x) => x.id)).toEqual(['jpg', 'png', 'mp4'])
   })
 
   it('reports css file info without resolution or duration', () => {

@@ -15,7 +15,7 @@ import { ensureLibraryStorage, hasLibDb } from '../services/libraryDb'
 import {
   assertLibraryFolder, createLibraryFolder, exportLibraryAsset, insertCreatedFolderPath,
   listLibraryFolders, moveLibraryAsset, moveLibraryFolder, orderLibraryFolders, renameLibraryAsset,
-  renameLibraryFolder, resolveLibraryFolder, removeEmptyFolderChain
+  renameLibraryFolder, resolveLibraryFolder, removeEmptyFolderChain, removeFileFreeLibraryFolder
 } from '../services/folders'
 import { ensureThumb, removeThumbsIfUnused, retargetThumb } from '../services/thumbs'
 import { readShellAsset, readTextAsset, renameShellAlongside, writeShellAsset, writeTextAsset } from '../services/textAssets'
@@ -298,13 +298,29 @@ export function registerAssetsIpc(): void {
       if (paths.length === 0) return { error: '没有可删除的文件夹' }
       const physical = await listLibraryFolders(root)
       if (paths.some((path) => !physical.includes(path))) return { error: '只能删除资源库中的本地文件夹' }
-      const prefixes = paths.map((path) => `${path}/`)
-      const affectedAssets = (s.db
+      /* 磁盘上 0 文件、无素材行、且没有已删除子目录的文件夹永久删除,不写回收站墓碑 */
+      const countStmt = s.db.prepare('SELECT COUNT(*) AS count FROM assets WHERE library_id = ? AND deleted_at IS NULL AND instr(rel_path, ?) = 1')
+      const tombstones = listDeletedFolders(s.db, libraryId)
+      const permanentPaths: string[] = []
+      const trashedPaths: string[] = []
+      for (const path of paths) {
+        const hiddenInside = tombstones.some((folder) => folder === path || folder.startsWith(`${path}/`))
+        const count = (countStmt.get(libraryId, `${path}/`) as { count: number }).count
+        if (!hiddenInside && count === 0 && await removeFileFreeLibraryFolder(root, path)) permanentPaths.push(path)
+        else trashedPaths.push(path)
+      }
+      const prefixes = trashedPaths.map((path) => `${path}/`)
+      const affectedAssets = prefixes.length === 0 ? 0 : (s.db
         .prepare(`SELECT COUNT(*) AS count FROM assets WHERE library_id = ? AND deleted_at IS NULL AND (${prefixes.map(() => 'instr(rel_path, ?) = 1').join(' OR ')})`)
         .get(libraryId, ...prefixes) as { count: number }).count
-      markFoldersDeleted(s.db, libraryId, paths)
+      if (trashedPaths.length > 0) markFoldersDeleted(s.db, libraryId, trashedPaths)
+      if (permanentPaths.length > 0) {
+        const remaining = await listLibraryFolders(root)
+        pruneFolderStyles(s.db, libraryId, remaining)
+        replaceFolderOrders(s.db, libraryId, orderLibraryFolders(remaining, listFolderOrders(s.db, libraryId)))
+      }
       invalidateFolderList(libraryId)
-      return { ok: true, affectedAssets, paths }
+      return { ok: true, affectedAssets, paths: trashedPaths, permanentPaths }
     } catch (error) {
       return { error: error instanceof Error ? error.message : '无法删除文件夹' }
     } finally {

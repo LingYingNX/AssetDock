@@ -87,7 +87,8 @@ export function paletteHasColor(a: Asset, hex: string): boolean {
 /* ---------- 查询(签名对齐未来 SQLite 查询层) ---------- */
 
 export interface Filters {
-  format: string // 'all' | 'photo' | 'psd-ai' | 'svg-gif' | 'video' | 'glb' | 'fbx' | 'obj'
+  /** 选中的规范格式名;空数组 = 全部格式 */
+  formats: string[]
   shape: string // 'all' | 'landscape' | 'portrait' | 'square' | 'pano' | 'none'
   size: string // 'all' | 'small' | 'medium' | 'large' | 'none'
   rating: string // 'all' | '5' | '4up' | '3up' | '2up' | '1up' | 'none'
@@ -95,7 +96,7 @@ export interface Filters {
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  format: 'all',
+  formats: [],
   shape: 'all',
   size: 'all',
   rating: 'all',
@@ -168,23 +169,8 @@ function matchNav(a: Asset, nav: NavKey, now: number, tagFilter: ReadonlySet<str
   }
 }
 
-/* 旧持久化筛选值保留兼容；新值直接使用规范格式名。放在模块级，避免每张素材重建一次。 */
-const LEGACY_FORMAT_FILTERS: Record<string, string[]> = {
-  photo: ['JPG', 'PNG', 'WEBP'],
-  'psd-ai': ['PSD'],
-  'svg-gif': ['SVG', 'GIF'],
-  video: ['MP4', 'MOV'],
-  glb: ['GLB'],
-  fbx: ['FBX'],
-  obj: ['OBJ'],
-  css: ['CSS']
-}
-
 function matchFilters(a: Asset, f: Filters): boolean {
-  if (f.format !== 'all') {
-    const fm = a.format
-    if (!(LEGACY_FORMAT_FILTERS[f.format] ?? [f.format]).includes(fm)) return false
-  }
+  if (f.formats.length > 0 && !f.formats.includes(a.format)) return false
   /* 形状只对位图/视频有意义:文档与三维模型没有宽高比,任何形状筛选下都不展示 */
   if (f.shape === 'none' && a.type !== 'document') return false
   if (f.shape !== 'all' && f.shape !== 'none' && (a.type === 'document' || a.type === 'model')) return false
@@ -372,40 +358,6 @@ export function codecLabel(codec?: string): string | undefined {
     mjpeg: 'MJPEG'
   }
   return map[codec.toLowerCase()] ?? codec.toUpperCase()
-}
-
-/* ---------- 色带聚合:当前视图 palette 加权前 8 色 ---------- */
-
-export function aggregatePalette(list: Asset[]): { hex: string; ratio: number }[] {
-  type Bucket = { r: number; g: number; b: number; w: number }
-  const buckets = new Map<number, Bucket>()
-  for (const a of list) {
-    for (const p of a.palette) {
-      const m = p.hex.replace('#', '')
-      if (m.length !== 6) continue
-      const r = parseInt(m.slice(0, 2), 16)
-      const g = parseInt(m.slice(2, 4), 16)
-      const b = parseInt(m.slice(4, 6), 16)
-      // 5bit/通道 量化分桶:16 级会把相近色全并成一格,色带老是那几块
-      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
-      const bk = buckets.get(key) ?? { r: 0, g: 0, b: 0, w: 0 }
-      bk.r += r * p.ratio
-      bk.g += g * p.ratio
-      bk.b += b * p.ratio
-      bk.w += p.ratio
-      buckets.set(key, bk)
-    }
-  }
-  const total = [...buckets.values()].reduce((s, b) => s + b.w, 0)
-  if (total === 0) return []
-  const hex2 = (v: number): string => Math.round(v).toString(16).padStart(2, '0').toUpperCase()
-  return [...buckets.values()]
-    .sort((x, y) => y.w - x.w)
-    .slice(0, 8)
-    .map((b) => ({
-      hex: `#${hex2(b.r / b.w)}${hex2(b.g / b.w)}${hex2(b.b / b.w)}`,
-      ratio: Math.round((b.w / total) * 100)
-    }))
 }
 
 function pxLabel(a: Asset): string | undefined {

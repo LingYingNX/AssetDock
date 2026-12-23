@@ -36,7 +36,7 @@ export function emptyStateFor(input: EmptyStateInput): EmptyStateCopy {
     input.search.trim() !== '' ||
     input.stripColor != null ||
     input.filters.tags.length > 0 ||
-    input.filters.format !== 'all' ||
+    input.filters.formats.length > 0 ||
     input.filters.shape !== 'all' ||
     input.filters.size !== 'all' ||
     input.filters.rating !== 'all'

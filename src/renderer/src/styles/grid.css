@@ -28,6 +28,8 @@
 .grid.v-list{columns:auto;display:flex;flex-direction:column;gap:1px;padding:0 0 24px}
 .lhead,.v-list .card{display:grid;grid-template-columns:96px minmax(0,1.7fr) 52px 92px 76px 60px 96px 34px;gap:12px;align-items:center}
 .lhead{display:none;position:sticky;top:0;z-index:5;padding:0 12px;height:34px;margin:0 -4px 6px;background:var(--bg2);backdrop-filter:blur(16px) saturate(1.2);border-bottom:1px solid var(--ctl-line);font-size:var(--fs-cap);color:var(--t3)}
+/* 夜间不要毛玻璃:列表吸顶表头改实色,避免滚动时半透明叠字 */
+:root[data-theme="dark"] .lhead{background:#1B2430;backdrop-filter:none}
 .v-list .lhead{display:grid;margin:0;padding:0 14px}
 /* 列表行只用一圈 1px 内描边:border 加外圈光和悬浮抬升会在半像素行上叠成上厚下薄 */
 .v-list .card{margin:0;padding:6px 14px;border:0;border-radius:0;box-shadow:none}

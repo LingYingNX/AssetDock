@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef } from 'react'
 import { useUI } from '../store/ui'
 import { DEFAULT_FILTERS, fmtCount, queryAssets, statsOf } from '../data/query'
-import { formatMenuGroups, tagMenuItemsForView } from '../data/filter-menu'
+import { formatMenuGroups, nextFormatSelection, tagMenuItemsForView } from '../data/filter-menu'
 import { Dropdown, type MenuItem } from './Dropdown'
 import { Icon } from './Icons'
 import { TagFilterMenu } from './TagFilterMenu'
@@ -70,6 +70,7 @@ export function FilterBar(): React.JSX.Element {
   const toggleCbar = useUI((s) => s.toggleCbar)
   const filters = useUI((s) => s.filters)
   const setFilter = useUI((s) => s.setFilter)
+  const setFormats = useUI((s) => s.setFormats)
   const setTags = useUI((s) => s.setTags)
   const openMenu = useUI((s) => s.openMenu)
   const setOpenMenu = useUI((s) => s.setOpenMenu)
@@ -87,6 +88,7 @@ export function FilterBar(): React.JSX.Element {
   const toggleFormatGroup = useUI((s) => s.toggleFormatGroup)
   const hoverTimer = useRef<number | null>(null)
   const hoverCloseTimer = useRef<number | null>(null)
+  const formatAnchor = useRef<string | null>(null)
 
   const cancelHoverOpen = (): void => {
     if (hoverTimer.current === null) return
@@ -147,9 +149,13 @@ export function FilterBar(): React.JSX.Element {
     }
     return set
   }, [assets, nav])
+  const formatGroups = useMemo(
+    () => formatMenuGroups(folderFormats, filters.formats, collapsedFormatGroups),
+    [folderFormats, filters.formats, collapsedFormatGroups]
+  )
   const formatItems = useMemo<MenuItem[]>(() => {
-    const items: MenuItem[] = [{ id: 'all', label: '全部格式' }]
-    for (const group of formatMenuGroups(folderFormats, filters.format, collapsedFormatGroups)) {
+    const items: MenuItem[] = [{ id: 'all', label: '全部格式', wide: true, selected: filters.formats.length === 0 }]
+    for (const group of formatGroups) {
       items.push({
         id: `group:${group.type}`,
         label: '',
@@ -159,19 +165,44 @@ export function FilterBar(): React.JSX.Element {
       })
       if (!group.open) continue
       for (const format of group.formats) {
-        items.push({ id: format, label: FORMAT_LABELS[format as AssetFormat] ?? format })
+        items.push({
+          id: format,
+          label: FORMAT_LABELS[format as AssetFormat] ?? format,
+          selected: filters.formats.includes(format)
+        })
       }
     }
     return items
-  }, [folderFormats, filters.format, collapsedFormatGroups, toggleFormatGroup])
+  }, [formatGroups, filters.formats, toggleFormatGroup])
+  /* 格式多选(Windows 惯例):单击把选中收敛为只含目标(唯一选中时再点取消),Ctrl 切换加/减选,
+     Shift 用锚点到目标的区间替换选中,Ctrl+Shift 把区间并入选中
+     (锚点是上次单击或 Ctrl 点击的格式,Shift 不移动锚点) */
+  const pickFormat = (id: string, event?: React.MouseEvent): void => {
+    if (id === 'all') {
+      formatAnchor.current = null
+      setFormats([])
+      return
+    }
+    const shift = !!event?.shiftKey
+    const ctrl = !!(event?.ctrlKey || event?.metaKey)
+    if (shift && formatAnchor.current) {
+      if (formatAnchor.current === id) return
+      const order = formatGroups.filter((group) => group.open).flatMap((group) => group.formats)
+      if (order.includes(formatAnchor.current) && order.includes(id)) {
+        setFormats(nextFormatSelection(filters.formats, [id], { shift: true, ctrl, anchor: formatAnchor.current, order }))
+        return
+      }
+    }
+    setFormats(nextFormatSelection(filters.formats, [id], { ctrl }))
+    formatAnchor.current = id
+  }
   const result = selectedStats.count > 0
     ? { label: '已选中', count: selectedStats.count, size: selectedStats.size }
     : { label: '筛选结果', count: stats.count, size: stats.size }
 
   const zoomPct = (colwToSlider(colw) / COLW_STEPS) * 100
 
-  const dropdowns: { key: Exclude<keyof typeof filters, 'tags'>; label: string; items: MenuItem[] }[] = [
-    { key: 'format', label: '格式', items: formatItems },
+  const dropdowns: { key: 'shape' | 'size' | 'rating'; label: string; items: MenuItem[] }[] = [
     { key: 'shape', label: '形状', items: SHAPE_ITEMS },
     { key: 'size', label: '尺寸', items: SIZE_ITEMS },
     { key: 'rating', label: '评分', items: RATE_ITEMS }
@@ -229,6 +260,30 @@ export function FilterBar(): React.JSX.Element {
         </svg>
       </button>
       <div className="filter-group" role="group" aria-label="筛选条件">
+        <button
+          className={`btn${filters.formats.length > 0 ? ' on' : ''}${openMenu === 'm-f-format' ? ' open' : ''}`}
+          data-menu="m-f-format"
+          title="按格式筛选"
+          aria-haspopup="menu"
+          aria-expanded={openMenu === 'm-f-format'}
+          onPointerEnter={() => openAfterHover('m-f-format')}
+          onPointerLeave={scheduleHoverClose}
+          onClick={() => {
+            cancelHoverOpen()
+            setOpenMenu('m-f-format')
+          }}
+        >
+          格式
+        </button>
+        <Dropdown
+          id="m-f-format"
+          items={formatItems}
+          value=""
+          grid
+          stayOpenOnPick
+          onPick={pickFormat}
+          onPointerEnter={keepHoverOpen}
+        />
         {dropdowns.map((d) => (
           <Fragment key={d.key}>
             <button

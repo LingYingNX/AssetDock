@@ -236,7 +236,7 @@ describe('UI store', () => {
 
   it('moves a trashed folder tree to uncategorized and keeps it undoable', async () => {
     const count = vi.fn().mockResolvedValue({ count: 3 })
-    const trash = vi.fn().mockResolvedValue({ ok: true, affectedAssets: 3, paths: ['tree', 'treehouse'] })
+    const trash = vi.fn().mockResolvedValue({ ok: true, affectedAssets: 3, paths: ['tree', 'treehouse'], permanentPaths: [] })
     const deleted = vi.fn().mockResolvedValue({ folders: [{ path: 'tree', deletedAt: '2026-12-17 08:00:00' }] })
     vi.stubGlobal('window', { confirm: () => true, windowApi: { folders: { count, trash, deleted } } })
     const { useUI } = await import('../src/renderer/src/store/ui')
@@ -290,6 +290,33 @@ describe('UI store', () => {
     expect(state.collapsedFolders).toEqual([])
     expect(state.folderUndoStack[0].paths).toEqual(['tree', 'treehouse'])
     useUI.setState({ cssDirty: false, lightboxId: null })
+  })
+
+  it('permanently deletes a file-free folder without adding an undo entry', async () => {
+    const count = vi.fn().mockResolvedValue({ count: 0 })
+    const trash = vi.fn().mockResolvedValue({ ok: true, affectedAssets: 0, paths: [], permanentPaths: ['empty'] })
+    const deleted = vi.fn().mockResolvedValue({ folders: [] })
+    const toasts: { text: string; keys?: string[] }[] = []
+    vi.stubGlobal('window', { windowApi: { folders: { count, trash, deleted } } })
+    const { useUI } = await import('../src/renderer/src/store/ui')
+    useUI.setState({
+      tabs: [{ id: 'library-1', name: 'Library', libraryId: 1 }],
+      activeTabId: 'library-1',
+      nav: 'folder:empty',
+      folderPaths: ['empty'],
+      physicalFolderPaths: ['empty'],
+      folderUndoStack: [],
+      assets: [],
+      showToast: (text: string, _kind?: 'ok' | 'warn', keys?: string[]) => toasts.push({ text, keys })
+    })
+
+    useUI.getState().trashFolder('empty')
+
+    await vi.waitFor(() => expect(useUI.getState().folderPaths).toEqual([]))
+    expect(trash).toHaveBeenCalledWith(1, ['empty'])
+    expect(useUI.getState().folderUndoStack).toEqual([])
+    expect(useUI.getState().nav).toBe('untagged')
+    expect(toasts.at(-1)).toEqual({ text: '已永久删除空文件夹「empty」', keys: undefined })
   })
 
   it('restores a soft-deleted folder and puts its assets back in the folder chain', async () => {

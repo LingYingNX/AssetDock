@@ -64,6 +64,22 @@ describe('extractPaletteFromImage (原文件)', () => {
     expect(r).toBeGreaterThan(b)
   })
 
+  it('透明像素不计成黑色:透明背景 PNG 只取不透明区域主色', async () => {
+    const file = join(root, 'icon.png')
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect x="8" y="8" width="16" height="16" fill="#ff0000"/></svg>'
+    await sharp(Buffer.from(svg)).png().toFile(file)
+    const p = await extractPaletteFromImage(file)
+    expect(p.length).toBeGreaterThan(0)
+    expect(p[0].hex).toBe('#FF0000')
+    expect(p.every((c) => c.hex !== '#000000')).toBe(true)
+  })
+
+  it('全透明图片不产生主色', async () => {
+    const file = join(root, 'blank.png')
+    await sharp({ create: { width: 32, height: 32, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toFile(file)
+    await expect(extractPaletteFromImage(file)).resolves.toEqual([])
+  })
+
   it('非图片文件 → 静默降级为空 palette', async () => {
     const file = join(root, 'fake.jpg')
     await writeFile(file, 'this is not an image')

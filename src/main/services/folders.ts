@@ -190,6 +190,49 @@ export async function removeEmptyFolderChain(root: string, relDir: string): Prom
   return removed
 }
 
+/** 目录树里是否一个文件都没有(只由目录组成;符号链接按文件处理)。读不到按非空处理。 */
+async function treeHasNoFiles(dir: string): Promise<boolean> {
+  const entries = await readdir(dir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (!entry.isDirectory()) return false
+    if (!(await treeHasNoFiles(join(dir, entry.name)))) return false
+  }
+  return true
+}
+
+/** 自底向上只用非递归 rmdir:任何文件或符号链接出现都会让 rmdir 失败,不会误删文件。 */
+async function removeFileFreeTree(dir: string): Promise<boolean> {
+  const entries = await readdir(dir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (!entry.isDirectory()) return false
+    if (!(await removeFileFreeTree(join(dir, entry.name)))) return false
+  }
+  try {
+    await rmdir(dir)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 永久删除一个磁盘上没有任何文件的目录树(用户删除空文件夹时跳过回收站)。
+ * 先确认整棵树只有目录,再自底向上 rmdir;中途出现文件就中止并返回 false。
+ */
+export async function removeFileFreeLibraryFolder(root: string, relPath: string): Promise<boolean> {
+  let real: string
+  try {
+    real = await resolveLibraryFolder(root, relPath)
+  } catch {
+    return false
+  }
+  try {
+    return await treeHasNoFiles(real) && await removeFileFreeTree(real)
+  } catch {
+    return false
+  }
+}
+
 /** 确保库内某个相对路径的目录存在(跨库搬整棵子树时目标库可能还没有这层目录)。 */
 export async function ensureLibraryFolder(root: string, relPath: string): Promise<void> {
   const target = libraryPath(root, relPath)

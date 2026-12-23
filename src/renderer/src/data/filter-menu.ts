@@ -48,16 +48,16 @@ export interface FormatMenuGroup {
 
 /**
  * 格式下拉的分组只保留当前视图真实存在的格式;空分类整组不出现。
- * 已选格式即使本文件夹没有也要保留,否则菜单里找不到当前选中项。
+ * 已选格式(可多选)即使本文件夹没有也要保留,否则菜单里找不到当前选中项。
  */
 export function formatMenuGroups(
   available: ReadonlySet<string>,
-  selected: string,
+  selected: readonly string[],
   collapsed: readonly string[]
 ): FormatMenuGroup[] {
   const groups: FormatMenuGroup[] = []
   for (const group of FORMAT_GROUPS) {
-    const formats = group.formats.filter((format) => available.has(format) || format === selected)
+    const formats = group.formats.filter((format) => available.has(format) || selected.includes(format))
     if (formats.length === 0) continue
     groups.push({
       type: group.type,
@@ -67,6 +67,52 @@ export function formatMenuGroups(
     })
   }
   return groups
+}
+
+export interface FormatPickMods {
+  shift?: boolean
+  ctrl?: boolean
+  /** Shift 区间起点:上次单击或 Ctrl 点击的格式 */
+  anchor?: string | null
+  /** 当前网格按显示顺序排列的格式(跨分组连续区间) */
+  order?: readonly string[]
+}
+
+/**
+ * 格式网格多选(Windows 资源管理器惯例):
+ * - 单击:选中集合变为只含目标;若集合本来就只有目标,再点则清空(取消筛选)。
+ * - Ctrl:逐个切换(未选则加选,已选则减选)。
+ * - Shift:从锚点到目标按显示顺序的区间替换当前集合;Ctrl+Shift 把区间并入当前集合;
+ *   锚点缺失或不在当前顺序里时退化成单击。
+ */
+export function nextFormatSelection(
+  current: readonly string[],
+  target: readonly string[],
+  mods: FormatPickMods = {}
+): string[] {
+  const cur = new Set(current)
+  const tgt = [...new Set(target)]
+  if (mods.shift) {
+    const order = mods.order ?? []
+    const from = mods.anchor ? order.indexOf(mods.anchor) : -1
+    const to = tgt.length === 1 ? order.indexOf(tgt[0]) : -1
+    if (from >= 0 && to >= 0) {
+      const [lo, hi] = from <= to ? [from, to] : [to, from]
+      const range = order.slice(lo, hi + 1)
+      if (!mods.ctrl) return range
+      for (const format of range) cur.add(format)
+      return [...cur]
+    }
+  }
+  if (mods.ctrl) {
+    for (const format of tgt) {
+      if (cur.has(format)) cur.delete(format)
+      else cur.add(format)
+    }
+    return [...cur]
+  }
+  if (tgt.length > 0 && cur.size === tgt.length && tgt.every((format) => cur.has(format))) return []
+  return tgt
 }
 
 /** uiPrefs 中的分类表只收数字库 id;坏条目逐项丢弃,不阻断其它库的分类。 */

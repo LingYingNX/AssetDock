@@ -526,7 +526,8 @@ interface UIState {
 
   /* 筛选 */
   filters: Filters
-  setFilter: (k: Exclude<keyof Filters, 'tags'>, v: string) => void
+  setFilter: (k: Exclude<keyof Filters, 'tags' | 'formats'>, v: string) => void
+  setFormats: (formats: string[]) => void
   setTags: (tags: string[]) => void
   stripColor: string | null
   setStripColor: (hex: string | null) => void
@@ -1545,7 +1546,9 @@ export const useUI = create<UIState>((set, get) => {
           get().showToast(r && 'error' in r ? r.error : '删除文件夹失败,请重试', 'warn')
           return
         }
-        const deletedPaths = r.paths.length > 0 ? r.paths : requested
+        const deletedPaths = r.paths.length + r.permanentPaths.length > 0
+          ? [...r.paths, ...r.permanentPaths]
+          : requested
         set((s) => {
           const folderPaths = s.folderPaths.filter((item) => !isUnderAnyFolder(item, deletedPaths))
           const physicalFolderPaths = s.physicalFolderPaths.filter((item) => !isUnderAnyFolder(item, deletedPaths))
@@ -1558,7 +1561,9 @@ export const useUI = create<UIState>((set, get) => {
             ),
             folderPaths,
             physicalFolderPaths,
-            folderUndoStack: [...s.folderUndoStack, { libraryId, paths: deletedPaths, label, count: r.affectedAssets }].slice(-20)
+            folderUndoStack: r.paths.length > 0
+              ? [...s.folderUndoStack, { libraryId, paths: r.paths, label, count: r.affectedAssets }].slice(-20)
+              : s.folderUndoStack
           }
         })
         const cached = assetCache.get(libraryId)
@@ -1576,11 +1581,13 @@ export const useUI = create<UIState>((set, get) => {
         /* 撤销栈随 uiPrefs 落盘:重启后 Ctrl+Z 仍能撤销这次删除 */
         persistUiPrefs()
         get().showToast(
-          r.affectedAssets > 0
-            ? `已删除「${label}」，${r.affectedAssets} 个素材已回到未分类`
-            : `已删除「${label}」`,
+          r.permanentPaths.length > 0 && r.paths.length === 0
+            ? `已永久删除空文件夹「${label}」`
+            : r.affectedAssets > 0
+              ? `已删除「${label}」，${r.affectedAssets} 个素材已回到未分类`
+              : `已删除「${label}」`,
           'ok',
-          ['Ctrl', 'Z']
+          r.paths.length > 0 ? ['Ctrl', 'Z'] : undefined
         )
       })()
     },
@@ -1704,6 +1711,9 @@ export const useUI = create<UIState>((set, get) => {
     filters: DEFAULT_FILTERS,
     setFilter: (k, v) => {
       applyViewChange({ filters: { ...get().filters, [k]: v } }, false)
+    },
+    setFormats: (formats) => {
+      applyViewChange({ filters: { ...get().filters, formats: [...new Set(formats)] } }, false)
     },
     setTags: (tags) => {
       applyViewChange({ filters: { ...get().filters, tags: [...new Set(tags)] } }, false)

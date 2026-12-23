@@ -78,7 +78,7 @@ const api = {
       ipcRenderer.invoke('folders:open', libraryId, path),
     count: (libraryId: number, path: string | string[]): Promise<{ count: number } | { error: string }> =>
       ipcRenderer.invoke('folders:count', libraryId, path),
-    trash: (libraryId: number, path: string | string[]): Promise<{ ok: true; affectedAssets: number; paths: string[] } | { error: string }> =>
+    trash: (libraryId: number, path: string | string[]): Promise<{ ok: true; affectedAssets: number; paths: string[]; permanentPaths: string[] } | { error: string }> =>
       ipcRenderer.invoke('folders:trash', libraryId, path),
     /** 回收站「已删除的文件夹」:软删除路径与删除时间 */
     deleted: (libraryId: number): Promise<{ folders: DeletedFolderInfo[] } | { error: string }> =>

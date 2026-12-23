@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { createLibraryFolder, exportLibraryAsset, insertCreatedFolderPath, listLibraryFolders, moveLibraryAsset, moveLibraryFolder, orderLibraryFolders, removeEmptyFolderChain, renameLibraryAsset, renameLibraryFolder, resolveLibraryFolder } from '../src/main/services/folders'
+import { createLibraryFolder, exportLibraryAsset, insertCreatedFolderPath, listLibraryFolders, moveLibraryAsset, moveLibraryFolder, orderLibraryFolders, removeEmptyFolderChain, removeFileFreeLibraryFolder, renameLibraryAsset, renameLibraryFolder, resolveLibraryFolder } from '../src/main/services/folders'
 import {
   clearFolderTombstones, deleteFolderTree, folderChainFor, isPathInDeletedFolder, listDeletedFolders,
   listFolderOrders, markFolderDeleted, replaceFolderOrders, renameFolderOrders, restoreFolderDeleted, upsertScanned
@@ -48,6 +48,17 @@ describe('library folders', () => {
     await rm(join(root, 'outer', 'keep.txt'))
     await expect(removeEmptyFolderChain(root, 'outer')).resolves.toBe(1)
     await expect(listLibraryFolders(root)).resolves.toEqual([])
+  })
+
+  it('permanently removes a file-free folder tree but refuses any tree with files', async () => {
+    await mkdir(join(root, 'empty', 'inner'), { recursive: true })
+    await expect(removeFileFreeLibraryFolder(root, 'empty')).resolves.toBe(true)
+    await expect(listLibraryFolders(root)).resolves.toEqual([])
+
+    await mkdir(join(root, 'keep', 'nested'), { recursive: true })
+    await writeFile(join(root, 'keep', 'nested', 'a.txt'), 'x')
+    await expect(removeFileFreeLibraryFolder(root, 'keep')).resolves.toBe(false)
+    await expect(listLibraryFolders(root)).resolves.toEqual(['keep', 'keep/nested'])
   })
 
   it('resolves a real folder but rejects paths outside the library', async () => {
